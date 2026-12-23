@@ -5,12 +5,12 @@ pub const N_GRID: u32 = 20
 pub const N_TEAMS: u32 = 10
 
 pub fn team_name(k: u32) -> str {
-    match k { 0 => "VERMILION", 1 => "HALCYON", 2 => "NOCTURNE", 3 => "KESTREL", 4 => "OSTARA", 5 => "ONYX", 6 => "TEMPEST", 7 => "GLACIER", 8 => "EMBER", _ => "SIROCCO" }
+    match k { 0 => "BLOOD", 1 => "ANOMALY", 2 => "OPENCODE", 3 => "KESTREL", 4 => "OSTARA", 5 => "ONYX", 6 => "TEMPEST", 7 => "GLACIER", 8 => "EMBER", _ => "SIROCCO" }
 }
 /// Colours for the interface, a shade brighter than the paint.
 pub fn team_ink(k: u32) -> V3 {
     match k {
-        0 => v3(0.93, 0.13, 0.08), 1 => v3(0.10, 0.74, 0.66), 2 => v3(0.36, 0.34, 0.82), 3 => v3(0.96, 0.50, 0.12), 4 => v3(0.36, 0.72, 0.22)
+        0 => v3(0.90, 0.12, 0.22), 1 => v3(0.95, 0.95, 0.95), 2 => v3(0.66, 0.62, 0.62), 3 => v3(0.96, 0.50, 0.12), 4 => v3(0.36, 0.72, 0.22)
         5 => v3(0.62, 0.62, 0.64), 6 => v3(0.22, 0.52, 0.94), 7 => v3(0.74, 0.88, 0.98), 8 => v3(0.95, 0.30, 0.48), _ => v3(0.90, 0.72, 0.34)
     }
 }

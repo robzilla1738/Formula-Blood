@@ -20,6 +20,7 @@ const TX_CZ: u32 = 21
 const TX_DOF: u32 = 22
 const TX_HIST: u32 = 23
 const TX_TYPE: u32 = 25
+pub const TX_MARK: u32 = 27
 pub const TX_SKY: u32 = 26
 const TX_NOCUBE: u32 = 30
 const TX_NO2D: u32 = 31
@@ -180,6 +181,7 @@ fn car_shader() -> str {
     let s: str = join3(G_COMMON, G_LIGHT, "")
     s.push(F_WILD)
     s.push(F_LEAF)
+    s.push(G_MARK)
     s.push(F_WORLD)
     s.push(F_CAR)
     s.push(F_MAIN)
@@ -188,7 +190,7 @@ fn car_shader() -> str {
 
 pub fn Render.programs(mut r: Render) {
     let none = ""
-    let lit = join5(G_COMMON, G_LIGHT, join3(F_WILD, F_LEAF, ""), F_WORLD, F_MAIN)
+    let lit = join5(G_COMMON, G_LIGHT, join3(F_WILD, F_LEAF, G_MARK), F_WORLD, F_MAIN)
     let vs = join3(G_COMMON, V_WORLD, "")
     let fz = join3(G_COMMON, FS_DEPTH, "")
     r.g.program(PR_WORLD, none, vs, lit)
@@ -697,7 +699,7 @@ pub fn Render.draw(mut r: Render, w: World, cam: Cam, focus: V3, s: Sky, t: f32,
     let everything = Frustum { p: [v3(0.0, 1.0, 0.0); 5], d: [9999.0; 5] }
 
     r.g.bind_ubo(0, UB_FRAME)
-    for q in [(0u32, TX_ALB), (1, TX_DET), (2, TX_INST), (3, TX_SHADOW), (4, TX_GRID), (5, TX_GDIR), (6, TX_ENV), (7, TX_NO2D), (8, TX_FONT), (9, TX_SKY)] {
+    for q in [(0u32, TX_ALB), (1, TX_DET), (2, TX_INST), (3, TX_SHADOW), (4, TX_GRID), (5, TX_GDIR), (6, TX_ENV), (7, TX_NO2D), (8, TX_FONT), (9, TX_SKY), (10, TX_MARK)] {
         r.g.bind_tex(q.0, q.1)
     }
 

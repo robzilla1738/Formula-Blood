@@ -1,0 +1,194 @@
+/// The three marks that race under their own names: Blood, Anomaly and OpenCode. Each is kept as an
+/// outline (M move, L line, Q curve), filled and measured here at start-up, and read back as a
+/// distance field so it stays sharp from the grandstand to the end of a nose cone.
+namespace formula
+
+/// Three units to the drawing's one; origin at the top left of the B.
+const WORD_BLOOD: str = "M0 1051L0 10L298 10Q418 10 473 65Q528 120 528 248L528 293Q528 367 500 412Q472 458 416 472Q490 490 515 555Q541 620 541 714Q541 816 520 891Q500 967 448 1009Q395 1051 298 1051M215 402L260 402Q291 402 300 380Q308 357 308 326L308 221Q308 171 262 171L215 171M237 868Q323 868 323 791L323 661Q323 616 309 590Q295 565 256 565L215 565L215 866Q229 868 237 868M613 1051L613 10L833 10L833 874L1060 874L1060 1051M1385 1060Q1253 1060 1183 985Q1113 910 1113 767L1113 272Q1113 139 1183 69Q1252 0 1385 0Q1518 0 1587 69Q1656 139 1656 272L1656 767Q1656 910 1587 985Q1517 1060 1385 1060M1387 869Q1437 869 1437 777L1437 269Q1437 192 1388 192Q1333 192 1333 271L1333 778Q1333 827 1346 848Q1358 869 1387 869M2008 1060Q1876 1060 1806 985Q1736 910 1736 767L1736 272Q1736 139 1806 69Q1875 0 2008 0Q2141 0 2210 69Q2279 139 2279 272L2279 767Q2279 910 2210 985Q2140 1060 2008 1060M2010 869Q2060 869 2060 777L2060 269Q2060 192 2011 192Q1956 192 1956 271L1956 778Q1956 827 1969 848Q1981 869 2010 869M2368 1051L2368 10L2671 10Q2790 10 2850 72Q2910 134 2910 255L2910 742Q2910 890 2855 971Q2801 1051 2663 1051M2590 867L2628 867Q2689 867 2689 812L2689 274Q2689 222 2674 207Q2659 192 2614 192L2590 192"
+const WORD_ANOMALY: str = "M286 1L289 2L293 7L306 33L311 47L311 57L303 82L253 219L245 249L290 181L315 150L319 148L322 149L341 175L342 184L335 213L335 217L392 143L422 109L432 102L439 104L448 111L452 123L449 132L436 147L459 140L475 138L487 141L498 148L535 101L546 89L552 85L557 85L567 99L576 118L572 135L559 170L561 170L590 143L603 135L611 135L620 147L629 166L629 172L617 200L619 202L667 148L715 100L737 81L746 75L749 75L757 88L765 107L737 158L724 186L726 187L741 184L749 197L767 173L813 106L815 100L814 93L817 87L830 73L838 69L843 83L845 99L843 106L751 240L750 246L844 179L875 104L891 70L895 72L901 84L907 98L908 104L897 122L880 162L860 214L860 220L880 201L881 190L885 184L907 162L941 136L982 108L988 105L991 106L997 119L1001 138L996 144L943 188L900 226L871 255L825 303L804 330L778 366L767 387L759 412L755 410L751 404L745 391L743 376L747 364L759 339L780 309L807 276L835 246L831 231L828 231L814 239L734 300L717 310L711 311L707 306L702 290L699 274L709 254L728 227L729 224L727 224L708 231L703 236L688 278L680 308L676 307L671 302L662 282L662 276L668 253L667 251L598 285L587 299L584 300L569 282L565 270L564 259L588 194L577 203L525 267L519 266L505 242L503 234L505 225L526 172L526 167L509 192L500 208L483 234L435 320L409 374L406 383L406 388L404 390L401 390L391 378L381 361L387 345L408 301L406 300L392 308L384 308L379 302L374 291L368 267L377 220L374 222L333 280L325 287L322 286L317 282L301 258L301 250L305 226L303 224L267 280L244 322L243 327L239 330L231 326L223 315L214 326L204 331L201 330L197 302L197 286L204 250L201 249L183 255L161 262L155 267L130 317L82 426L76 441L80 454L74 460L70 461L65 459L50 443L41 430L37 422L46 395L75 330L75 327L69 327L23 337L9 314L1 292L14 282L51 260L126 223L130 220L179 135L223 68L259 23L272 9M256 99L242 117L221 149L198 187L194 195L194 199L209 196L221 198L224 196L255 107M702 163L660 206L648 222L685 204L700 169M477 173L465 176L442 185L408 204L397 236L389 268L394 265L417 247L457 211L479 177L479 174"
+const WORD_OPENCODE: str = "M49 33L16 33L16 82L49 82L49 33M66 99L0 99L0 16L66 16L66 99M99 82L131 82L131 33L99 33L99 82M148 99L99 99L99 115L82 115L82 16L148 16L148 99M230 66L181 66L181 82L230 82L230 99L164 99L164 16L230 16L230 66M181 49L214 49L214 33L181 33L181 49M296 33L263 33L263 99L246 99L246 16L296 16L296 33M312 99L296 99L296 33L312 33L312 99M394 33L345 33L345 82L394 82L394 99L329 99L329 16L394 16L394 33M460 33L427 33L427 82L460 82L460 33M476 99L411 99L411 16L476 16L476 99M542 33L509 33L509 82L542 82L542 33M559 99L493 99L493 16L542 16L542 0L559 0L559 99M591 33L591 49L624 49L624 33L591 33M641 66L591 66L591 82L641 82L641 99L575 99L575 16L641 16L641 66"
+const SHADE_OPENCODE: str = "M49 82L16 82L16 49L49 49L49 82M131 82L99 82L99 49L131 49L131 82M230 66L230 82L181 82L181 66L230 66M296 99L263 99L263 49L296 49L296 99M394 82L345 82L345 49L394 49L394 82M460 82L427 82L427 49L460 49L460 82M542 82L509 82L509 49L542 49L542 82M641 66L641 82L591 82L591 66L641 66"
+const FRAME: str = "M0 0L240 0L240 300L0 300M60 60L60 240L180 240L180 60"
+const FRAME_SHADE: str = "M60 120L180 120L180 240L60 240"
+
+/// Outline to straight edges, moved and scaled into the sheet.
+fn outline_edges(path: str, sx: f32, ox: f32, oy: f32, ink: f32) -> Vec<(f32, f32, f32, f32)> {
+    let out: Vec<(f32, f32, f32, f32)> = []
+    let b: [u8] = path
+    let i: u64 = 0
+    let n = b.len()
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    let x0: f32 = 0.0
+    let y0: f32 = 0.0
+    let v: [f32; 4] = [0.0f32; 4]
+    while i < n {
+        let c = b[i]
+        i += 1
+        let need: u64 = if c == 'Q' { 4 } else { 2 }
+        for k in 0..need {
+            let val: f32 = 0.0
+            let neg = false
+            while i < n && b[i] == ' ' { i += 1 }
+            if i < n && b[i] == '-' {
+                neg = true
+                i += 1
+            }
+            while i < n && b[i] >= '0' && b[i] <= '9' {
+                val = val * 10.0 + (b[i] - '0').to_u32().to_f32()
+                i += 1
+            }
+            v[k] = if neg { -val } else { val }
+        }
+        if c == 'M' {
+            if x != x0 || y != y0 { edge_in(mut out, x, y, x0, y0, sx, ox, oy, ink) }
+            x = v[0]
+            y = v[1]
+            x0 = x
+            y0 = y
+        } else if c == 'L' {
+            // Long edges are cut up so that ink can creep along them.
+            let steps: u32 = if ink > 0.0 { 1 + ((absf(v[0] - x) + absf(v[1] - y)) / 60.0).to_u32() } else { 1 }
+            let ax = x
+            let ay = y
+            for k in 0..steps {
+                let t = (k + 1).to_f32() / steps.to_f32()
+                let nx = mix(ax, v[0], t)
+                let ny = mix(ay, v[1], t)
+                edge_in(mut out, x, y, nx, ny, sx, ox, oy, ink)
+                x = nx
+                y = ny
+            }
+        } else {
+            let ax = x
+            let ay = y
+            for k in 0..6 {
+                let t = (k + 1).to_f32() / 6.0
+                let a = 1.0 - t
+                let nx = a * a * ax + 2.0 * a * t * v[0] + t * t * v[2]
+                let ny = a * a * ay + 2.0 * a * t * v[1] + t * t * v[3]
+                edge_in(mut out, x, y, nx, ny, sx, ox, oy, ink)
+                x = nx
+                y = ny
+            }
+        }
+    }
+    if x != x0 || y != y0 { edge_in(mut out, x, y, x0, y0, sx, ox, oy, ink) }
+    out
+}
+fn inked_at(x: f32, y: f32, ink: f32) -> (f32, f32) {
+    if ink <= 0.0 { return (x, y) }
+    let a = roll2(x, y, 260.0, 2, 3) - 0.5
+    let b = roll2(x, y, 230.0, 2, 8) - 0.5
+    (x + a * ink, y + b * ink)
+}
+fn edge_in(mut out: Vec<(f32, f32, f32, f32)>, ax: f32, ay: f32, bx: f32, by: f32, s: f32, ox: f32, oy: f32, ink: f32) {
+    let (px, py) = inked_at(ax, ay, ink)
+    let (qx, qy) = inked_at(bx, by, ink)
+    out.push((ox + px * s, oy + py * s, ox + qx * s, oy + qy * s))
+}
+/// The drop: a round belly drawn up to a small round tip.
+fn drop_edges(cx: f32, cy: f32, s: f32) -> Vec<(f32, f32, f32, f32)> {
+    let out: Vec<(f32, f32, f32, f32)> = []
+    let pts: Vec<(f32, f32)> = []
+    let lean: f32 = 0.5309
+    for k in 0..45 {
+        let a = lean - (PI + lean * 2.0) * k.to_f32() / 44.0
+        // Starts at the right shoulder and runs round under the belly.
+        pts.push((cx + cosf(a) * 158.0 * s, cy - sinf(a) * 158.0 * s))
+    }
+    for k in 0..11 {
+        let a = PI - lean - (PI - lean * 2.0) * k.to_f32() / 10.0
+        pts.push((cx + cosf(a) * 20.0 * s, cy - 272.5 * s - sinf(a) * 20.0 * s))
+    }
+    for k in 0..pts.len() {
+        let a = pts[k]
+        let b = pts[(k + 1) % pts.len()]
+        out.push((a.0, a.1, b.0, b.1))
+    }
+    out
+}
+
+const MARK_REACH: f32 = 12.0
+
+/// Fills and measures a set of edges into one channel of the sheet.
+fn stamp(mut px: Vec<u32>, w: u64, h: u64, edges: Vec<(f32, f32, f32, f32)>, shift: u32) {
+    let far = MARK_REACH
+    let near: Vec<f32> = Vec.filled<f32>(w * h, far)
+    let flip: Vec<bool> = Vec.filled<bool>(w * h, false)
+    let y_lo = h
+    let y_hi: u64 = 0
+    for e in edges {
+        let (ax, ay, bx, by) = e
+        let dx = bx - ax
+        let dy = by - ay
+        let l2 = fmax(dx * dx + dy * dy, 1.0e-6)
+        let x0 = clampf(fmin(ax, bx) - far, 0.0, (w - 1).to_f32()).to_u64()
+        let x1 = clampf(fmax(ax, bx) + far, 0.0, (w - 1).to_f32()).to_u64()
+        let j0 = clampf(fmin(ay, by) - far, 0.0, (h - 1).to_f32()).to_u64()
+        let j1 = clampf(fmax(ay, by) + far, 0.0, (h - 1).to_f32()).to_u64()
+        if j0 < y_lo { y_lo = j0 }
+        if j1 > y_hi { y_hi = j1 }
+        for j in j0..j1 + 1 {
+            let y = j.to_f32() + 0.5
+            for i in x0..x1 + 1 {
+                let x = i.to_f32() + 0.5
+                let t = clampf(((x - ax) * dx + (y - ay) * dy) / l2, 0.0, 1.0)
+                let d2 = sq(x - ax - dx * t) + sq(y - ay - dy * t)
+                let q = j * w + i
+                if d2 < near[q] * near[q] { near[q] = d2.sqrt() }
+            }
+            if (ay <= y) != (by <= y) {
+                let cx = ax + (y - ay) / dy * dx
+                let i = clampf(cx + 0.5, 0.0, (w - 1).to_f32()).to_u64()
+                flip[j * w + i] = !flip[j * w + i]
+            }
+        }
+    }
+    if y_hi < y_lo { return }
+    for j in y_lo..y_hi + 1 {
+        let inside = false
+        for i in 0..w {
+            let q = j * w + i
+            if flip[q] { inside = !inside }
+            if near[q] < far || inside {
+                let d = if inside { near[q] } else { -near[q] }
+                let v = to_byte(0.5 + d / (far * 2.0))
+                let old = (px[q] >> shift) & 255
+                if v > old { px[q] = (px[q] & ~(255u32 << shift)) | (v << shift) }
+            }
+        }
+    }
+}
+
+/// Sheet of 1024 units: Blood's lockup, Anomaly beside the drop and the frame, OpenCode, then the word alone.
+pub fn build_marks(mut g: Gfx, tex: u32, size: u32) {
+    let k = size.to_f32() / 1024.0
+    let n = size.to_u64()
+    let px: Vec<u32> = Vec.filled<u32>(n * n, 0xff000000)
+    // Row one: the drop, then the word.
+    stamp(mut px, n, n, drop_edges(118.0 * k, 160.0 * k, 0.5 * k), 0)
+    stamp(mut px, n, n, outline_edges(WORD_BLOOD, 0.2247 * k, 226.0 * k, 10.0 * k, 34.0), 0)
+    stamp(mut px, n, n, outline_edges(WORD_ANOMALY, 0.50 * k, 14.0 * k, 270.0 * k, 0.0), 0)
+    stamp(mut px, n, n, drop_edges(650.0 * k, 424.0 * k, 0.5 * k), 0)
+    stamp(mut px, n, n, outline_edges(FRAME, 0.72 * k, 800.0 * k, 276.0 * k, 0.0), 0)
+    stamp(mut px, n, n, outline_edges(FRAME_SHADE, 0.72 * k, 800.0 * k, 276.0 * k, 0.0), 8)
+    stamp(mut px, n, n, outline_edges(WORD_OPENCODE, 1.5 * k, 32.0 * k, 552.0 * k, 0.0), 0)
+    stamp(mut px, n, n, outline_edges(SHADE_OPENCODE, 1.5 * k, 32.0 * k, 552.0 * k, 0.0), 8)
+    stamp(mut px, n, n, outline_edges(WORD_BLOOD, 0.2247 * k, 14.0 * k, 776.0 * k, 34.0), 0)
+    g.texture(tex, T_2D, F_RGBA8, size, size, 1, 0, S_LINEAR | S_MIPS)
+    g.tex_u32(tex, size, size, 0, px)
+    g.mips(tex)
+}
+
+/// Reading a mark: `u` spans its box, left to right and bottom to top. Returns line and shade.
+/// 0 Blood, 1 Anomaly, 2 OpenCode, 3 the word alone, 4 the drop, 5 the frame.
+pub const G_MARK: str = r#"
+uniform sampler2D s10;
+const vec4 MK[6]=vec4[6](vec4(35.,8.,848.,240.),vec4(12.,268.,506.,236.),vec4(30.,550.,966.,178.),vec4(12.,774.,660.,240.),vec4(568.,264.,164.,244.),vec4(798.,274.,176.,220.));
+float maspect(int b){return MK[b].z/MK[b].w;}
+vec2 mark(int b,vec2 u){if(u.x<0.||u.x>1.||u.y<0.||u.y>1.)return vec2(0.);vec4 k=MK[b];vec2 q=(k.xy+vec2(u.x,1.-u.y)*k.zw)/1024.;vec2 w=vec2(length(vec2(dFdx(u.x),dFdy(u.x)))*k.z,length(vec2(dFdx(u.y),dFdy(u.y)))*k.w);
+ float px=max(max(w.x,w.y),.02);vec2 d=(textureLod(s10,q,clamp(log2(px),0.,4.)).rg-.5)*24.;return clamp(d/px+.5,0.,1.)*step(px,60.);}
+// Centred in a space `wide` times as long as it is tall, taking `h` of its height.
+vec2 markin(int b,vec2 u,float wide,float h){float a=maspect(b);float s=min(h,(wide-.1)/a);return mark(b,vec2((u.x-wide*.5)/(a*s)+.5,(u.y-.5)/s+.5));}
+"#

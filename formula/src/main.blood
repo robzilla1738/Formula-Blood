@@ -16,6 +16,7 @@ fn Game.load(mut g: Game) {
         g.r.g.texture(TX_DET, T_ARRAY, F_RGBA8, size, size, N_LAYERS, 0, S_LINEAR | S_MIPS | S_REPEAT)
         build_font(mut g.r.g, TX_FONT)
         build_type(mut g.r.g, TX_TYPE, if g.r.mobile { 768 } else { 1024 })
+        build_marks(mut g.r.g, TX_MARK, if g.r.mobile { 512 } else { 1024 })
         upload_open(mut g.r.g, TX_GRID, TX_GDIR)
         for k in 0..N_TRACKS { g.outlines.push(outline(k)) }
     } else if s <= N_LAYERS {
