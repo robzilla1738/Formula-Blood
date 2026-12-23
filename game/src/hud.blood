@@ -12,6 +12,14 @@ fn quad12(mut h: Vec<f32>, x: f32, y: f32, w: f32, hh: f32, c: V3, a: f32, k: f3
     for e in [x, y, w, hh, c.x, c.y, c.z, a, k, p, q, r] { h.push(e) }
 }
 pub fn panel(mut h: Vec<f32>, x: f32, y: f32, w: f32, hh: f32, c: V3, a: f32, radius: f32, shear: f32) { quad12(mut h, x, y, w, hh, c, a, 0.0, radius, shear, 0.0) }
+/// A row of slanted cells, lit up to `v`: rev bars, nitrous, ratings.
+pub fn cellbar(mut h: Vec<f32>, x: f32, y: f32, w: f32, hh: f32, n: u32, v: f32, c: V3, a: f32) {
+    let step = w / n.to_f32()
+    for k in 0..n {
+        let on = sat(v * n.to_f32() - k.to_f32())
+        panel(mut h, x + k.to_f32() * step, y, step * 0.72, hh, if on > 0.0 { c } else { WHITE }, if on > 0.0 { a * (0.35 + 0.65 * on) } else { a * 0.15 }, 0.0, 0.32)
+    }
+}
 pub fn frame(mut h: Vec<f32>, x: f32, y: f32, w: f32, hh: f32, c: V3, a: f32, radius: f32, shear: f32, thick: f32) { quad12(mut h, x, y, w, hh, c, a, 0.0, radius, shear, thick) }
 pub fn arc(mut h: Vec<f32>, cx: f32, cy: f32, r: f32, inner: f32, a0: f32, a1: f32, c: V3, a: f32) { quad12(mut h, cx - r, cy - r, r * 2.0, r * 2.0, c, a, 2.0, inner, a0, a1) }
 pub fn line(mut h: Vec<f32>, x0: f32, y0: f32, x1: f32, y1: f32, th: f32, c: V3, a: f32) {
@@ -23,20 +31,20 @@ pub fn glow(mut h: Vec<f32>, cx: f32, cy: f32, r: f32, c: V3, a: f32) { quad12(m
 pub fn fade(mut h: Vec<f32>, x: f32, y: f32, w: f32, hh: f32, c: V3, a0: f32, a1: f32, across: bool) { quad12(mut h, x, y, w, hh, c, 1.0, 5.0, a0, a1, if across { 1.0 } else { 0.0 }) }
 
 /// Text with cap height `size`; `y` is the top of the capitals. `align` 0 left, 0.5 centre, 1 right.
+/// `bold` above one half picks the heavy cut; below it the book cut, set wider.
 pub fn write(mut h: Vec<f32>, s: str, x: f32, y: f32, size: f32, c: V3, a: f32, align: f32, bold: f32, shear: f32) {
-    let k = size / 6.0
+    let k = size / 60.0
+    let heavy = bold > 0.5
     let b: [u8] = s
-    let track: f32 = 0.55
-    let w = (text_width(s) + track * b.len().to_f32()) * k
-    let pen = x - w * align
+    let pen = x - type_width(s, heavy) * k * align
     for ch in b {
         let g = glyph_of(ch)
-        if g != 0 {
-            quad12(mut h, pen + (glyph_shift(ch) - 1.0) * k, y - k, 6.0 * k, 8.0 * k, c, a, 1.0, g.to_f32(), 0.845 - bold * 0.13, shear)
-        }
-        pen += (glyph_adv(ch) + track) * k
+        if g != 0 { quad12(mut h, pen - 16.0 * k, y - 18.0 * k, 94.0 * k, 94.0 * k, c, a, 1.0, g.to_f32(), if heavy { 1.0 } else { 0.0 }, shear) }
+        pen += type_adv(ch, heavy) * k
     }
 }
+/// How wide `write` will set a line.
+pub fn wide_of(s: str, size: f32, bold: f32) -> f32 { type_width(s, bold > 0.5) * size / 60.0 }
 
 pub fn num(mut s: str, n: u32, width: u32) {
     let d: [u32; 10] = [0; 10]

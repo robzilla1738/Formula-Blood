@@ -449,6 +449,23 @@ fn City.building(mut c: City, b: Box2, h: f32, style: u32, street: u32, busy: f3
             c.band(cur, top + 0.3, 0.25, 0.26)
         }
     }
+    // Architects light the edges of anything tall enough to be seen across the bay.
+    if top > 30.0 && c.rng.f() < 0.62 {
+        let col = neon(c.rng.next())
+        let white = c.rng.f() < 0.35
+        if white { col = v3(0.90, 0.95, 1.0) }
+        c.mesh.set(mat4b(M_GLOW, 112, 1, 0), rgba(col.x, col.y, col.z, 1.0))
+        let lo = if top > 60.0 && style != S_RIBBON { y } else { gh + 0.9 }
+        for e in 0..4 {
+            let ex = if e % 2 == 0 { cur.x0 - 0.10 } else { cur.x1 + 0.10 }
+            let ez = if e < 2 { cur.z0 - 0.10 } else { cur.z1 + 0.10 }
+            c.mesh.aabb(v3(ex - 0.11, lo, ez - 0.11), v3(ex + 0.11, top + 0.35, ez + 0.11), NO_BASE)
+        }
+        c.mesh.aabb(v3(cur.x0 - 0.2, top + 0.34, cur.z0 - 0.2), v3(cur.x1 + 0.2, top + 0.50, cur.z0), ALL)
+        c.mesh.aabb(v3(cur.x0 - 0.2, top + 0.34, cur.z1), v3(cur.x1 + 0.2, top + 0.50, cur.z1 + 0.2), ALL)
+        c.mesh.aabb(v3(cur.x0 - 0.2, top + 0.34, cur.z0), v3(cur.x0, top + 0.50, cur.z1), ALL)
+        c.mesh.aabb(v3(cur.x1, top + 0.34, cur.z0), v3(cur.x1 + 0.2, top + 0.50, cur.z1), ALL)
+    }
     // Giant screens and painted ads on blind sides of mid-rises.
     if top > 18.0 && top < 60.0 && c.rng.f() < 0.45 {
         for k in 0..4 {
@@ -830,10 +847,14 @@ pub fn City.ring(mut c: City, east: bool) {
         let t = i.to_f32() / RING_N.to_f32()
         if !east && t > TUNNEL_A && t <= TUNNEL_B {
             c.tunnel(last.0, last.1, now.0, now.1, s, s1, i)
-        } else if i % 5 == 0 {
-            let e: f32 = if (i / 5) % 2 == 0 { 1.0 } else { -1.0 }
-            let q = now.0.mad(now.1, e * 9.2)
-            c.lamp(q.x, q.z, std.f32.atan2(-now.1.x * e, -now.1.z * e), !east)
+        } else {
+            if i % 4 == 0 {
+                let e: f32 = if (i / 4) % 2 == 0 { 1.0 } else { -1.0 }
+                let q = now.0.mad(now.1, e * 9.2)
+                c.lamp(q.x, q.z, std.f32.atan2(-now.1.x * e, -now.1.z * e), !east)
+            }
+            c.edge_lights(last.0, last.1, now.0, now.1, east, i)
+            if i % 34 == 20 && i < RING_N - 8 && (east || absf(t - 0.48) > 0.23) { c.gantry(now.0, now.1, i / 34 + (if east { 0 } else { 3 })) }
         }
         // Chevron boards on the outside of the sweep.
         if i % 5 == 2 && !(!east && t > TUNNEL_A - 0.02 && t < TUNNEL_B + 0.02) && i > 12 && i < RING_N - 12 {
@@ -849,6 +870,68 @@ pub fn City.ring(mut c: City, east: bool) {
         first, count: c.mesh.i.len().to_u32() - first, lo: v3(if east { X_MAX } else { -470.0 }, -3.0, -120.0), hi: v3(if east { X_MAX + 470.0 } else { 0.0 }, 90.0, 540.0),
         p0, p1: c.props.len().to_u32(),
     })
+}
+
+/// A tube of light along the top of each barrier, and a palm every few metres behind it.
+fn City.edge_lights(mut c: City, p0: V3, l0: V3, p1: V3, l1: V3, east: bool, i: u32) {
+    let y = v3(0.0, 1.0, 0.0)
+    for e in 0..2 {
+        let k: f32 = if e == 0 { 1.0 } else { -1.0 }
+        let col = if e == 0 { v3(1.0, 0.23, 0.10) } else if east { v3(0.20, 0.72, 1.0) } else { v3(1.0, 0.62, 0.28) }
+        c.mesh.set(mat4b(M_GLOW, 118, 1, 0), rgba(col.x, col.y, col.z, 1.0))
+        c.mesh.tube(p0.mad(l0, 8.35 * k).mad(y, 0.955), p1.mad(l1, 8.35 * k).mad(y, 0.955), 0.034, 0.034, 5, false)
+        if i % 2 == 0 { c.light(p1.mad(l1, 7.6 * k).mad(y, 1.1), col.scale(5.5), 11.0) }
+        if i % 6 == 3 && i > 8 && i < RING_N - 8 {
+            let q = p1.mad(l1, 12.6 * k)
+            if c.height_at(q.x, q.z) < 1.0 {
+                c.prop(P_PALM, q.x, 0.0, q.z, i.to_f32() * 1.7, 0.92 + 0.22 * fract(i.to_f32() * 0.37))
+                c.light(q.mad(l1, -1.2 * k).mad(y, 1.6), col.lerp(v3(1.0, 0.72, 0.42), 0.6).scale(13.0), 12.0)
+            }
+        }
+    }
+}
+
+/// An overhead sign bridge, lettered on both faces.
+fn City.gantry(mut c: City, p: V3, l: V3, k: u32) {
+    let y = v3(0.0, 1.0, 0.0)
+    let f = v3(-l.z, 0.0, l.x)
+    c.mesh.tex(L_METAL, 8, 0xffa8acb0)
+    for e in 0..2 {
+        let s: f32 = if e == 0 { 9.5 } else { -9.5 }
+        c.mesh.tube(p.mad(l, s), p.mad(l, s).mad(y, 8.4), 0.20, 0.17, 10, false)
+    }
+    for e in 0..2 {
+        let s: f32 = if e == 0 { 0.42 } else { -0.42 }
+        c.mesh.tube(p.mad(l, 9.5).mad(y, 6.5).mad(f, s), p.mad(l, -9.5).mad(y, 6.5).mad(f, s), 0.075, 0.075, 6, false)
+        c.mesh.tube(p.mad(l, 9.5).mad(y, 7.9).mad(f, s), p.mad(l, -9.5).mad(y, 7.9).mad(f, s), 0.075, 0.075, 6, false)
+        for q in 0..12 {
+            let a = 9.5 - q.to_f32() * 1.583
+            let up = if q % 2 == 0 { 6.5f32 } else { 7.9f32 }
+            c.mesh.tube(p.mad(l, a).mad(y, up).mad(f, s), p.mad(l, a - 1.583).mad(y, 14.4 - up).mad(f, s), 0.035, 0.035, 5, false)
+        }
+    }
+    let to: [str; 6] = ["HARBOUR", "DOWNTOWN", "OCEAN DRIVE", "NORTH SHORE", "AIRPORT", "PORT VERMILION"]
+    for e in 0..2 {
+        let n = if e == 0 { f } else { f.scale(-1.0) }
+        let r = y.cross(n)
+        let yaw = atan2f(n.x, n.z)
+        for q in 0..2 {
+            let o = p.mad(r, if q == 0 { -4.2 } else { 4.2 }).mad(n, 0.62).mad(y, 5.95)
+            c.mesh.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.90, 0.92, 0.92, 1.0))
+            c.mesh.obox(o, yaw, 6.5, 2.45, 0.06, ALL)
+            c.mesh.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.03, 0.36, 0.22, 1.0))
+            c.mesh.obox(o.mad(y, 0.07).mad(n, 0.02), yaw, 6.36, 2.31, 0.06, ALL)
+            let word = to[((k + q.to_u32() * 2 + e.to_u32()) % 6).to_u64()]
+            let h: f32 = 0.52
+            let w = text_width(word) * h / 6.0
+            c.mesh.set(mat4b(M_TEXT, 62, 0, 0), rgba(0.95, 0.98, 1.0, 1.0))
+            c.mesh.text(word, o.mad(y, 1.42).mad(n, 0.16).mad(r, -w * 0.5), r, y, h)
+            // Lane arrow.
+            let a = o.mad(n, 0.16).mad(y, 0.38)
+            c.mesh.quad(a.mad(r, -0.07).mad(y, 0.30), a.mad(r, 0.07).mad(y, 0.30), a.mad(r, 0.07).mad(y, 0.75), a.mad(r, -0.07).mad(y, 0.75))
+            c.light(o.mad(n, 2.6).mad(y, 1.2), v3(0.80, 0.95, 0.92).scale(9.0), 12.0)
+        }
+    }
 }
 
 /// Concrete barriers along both edges of a ring segment.

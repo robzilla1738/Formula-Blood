@@ -87,7 +87,7 @@
           gl.texParameteri(t, gl.TEXTURE_MIN_FILTER, fl & 2 ? gl.LINEAR_MIPMAP_LINEAR : fl & 1 ? gl.LINEAR : gl.NEAREST);
           for (const x of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(t, x, fl & 4 ? gl.REPEAT : gl.CLAMP_TO_EDGE);
           if (fm === 7) { gl.texParameteri(t, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE); gl.texParameteri(t, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL); }
-          if (aniso && fl & 4) gl.texParameterf(t, aniso.TEXTURE_MAX_ANISOTROPY_EXT, touch ? 4 : 8);
+          if (aniso && fl & 4) gl.texParameterf(t, aniso.TEXTURE_MAX_ANISOTROPY_EXT, touch ? 4 : 16);
           break;
         }
         case 3: {

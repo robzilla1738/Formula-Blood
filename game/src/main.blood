@@ -14,6 +14,7 @@ fn Game.load(mut g: Game) {
         g.r.g.texture(TX_ALB, T_ARRAY, F_SRGB8, size, size, N_LAYERS, 0, S_LINEAR | S_MIPS | S_REPEAT)
         g.r.g.texture(TX_DET, T_ARRAY, F_RGBA8, size, size, N_LAYERS, 0, S_LINEAR | S_MIPS | S_REPEAT)
         build_font(mut g.r.g, TX_FONT)
+        build_type(mut g.r.g, TX_TYPE, if g.r.mobile { 768 } else { 1024 })
     } else if s <= N_LAYERS {
         build_layer(mut g.r.g, TX_ALB, TX_DET, s - 1, size)
         if s == N_LAYERS {
@@ -32,13 +33,19 @@ fn Game.load(mut g: Game) {
         g.city.mesh.i = []
         let p = Mesh.new()
         g.r.props = build_props(mut p)
+        g.r.room = build_showroom(mut p, SPOT)
         g.r.g.buffer_u32(3, 0, p.v)
         g.r.g.buffer_u32(4, 1, p.i)
         g.r.g.vao(2, 3, 4, 32, MESH_ATTRS)
     } else if s <= N_LAYERS + 1 + N_MODELS {
-        build_car(mut g.meshes, mut g.r.cm, s - N_LAYERS - 2, if g.r.mobile { 0.05 } else { 0.034 })
+        let k = s - N_LAYERS - 2
+        let m = Mesh.new()
+        build_car(mut m, mut g.r.cm, k, if g.r.mobile { 0.034 } else { 0.0225 })
+        g.r.g.buffer_u32(100 + k * 2, 0, m.v)
+        g.r.g.buffer_u32(101 + k * 2, 1, m.i)
+        g.r.g.vao(10 + k, 100 + k * 2, 101 + k * 2, 32, MESH_ATTRS)
     } else if s == N_LAYERS + 2 + N_MODELS {
-        build_car_parts(mut g.meshes, mut g.r.cm)
+        build_car_parts(mut g.meshes, mut g.r.cm, g.r.mobile)
         g.r.g.buffer_u32(5, 0, g.meshes.v)
         g.r.g.buffer_u32(6, 1, g.meshes.i)
         g.r.g.vao(3, 5, 6, 32, MESH_ATTRS)
@@ -65,7 +72,7 @@ pub fn vm_step(h: u64, input: [f32]) -> u32 {
         return g.r.g.c.len().to_u32()
     }
     let dt = input[0]
-    if w != g.r.w || hh != g.r.h { g.r.sized_targets(w, hh) }
+    if w != g.r.w || hh != g.r.h { g.r.canvas_targets(w, hh) }
     g.r.adapt(dt)
     g.r.inst.clear()
     g.r.near.clear()
@@ -87,6 +94,7 @@ pub fn vm_step(h: u64, input: [f32]) -> u32 {
         sky.zen = sky.zen.add(v3(0.30, 0.36, 0.55).scale(k * 0.30))
         sky.hor = sky.hor.add(v3(0.34, 0.38, 0.55).scale(k * 0.30))
     }
+    g.look.dt = dt
     g.r.draw(g.city, g.cam, g.focus, sky, g.t, fract(g.t / 24.0), g.look)
     g.r.g.c.len().to_u32()
 }
@@ -135,6 +143,8 @@ pub fn vm_debug(h: u64, a: [f32]) {
     let code = a[0].to_u32()
     if code == 0 {
         g.free = true
+        g.r.indoor = false
+        g.look = Look {}
         g.sky = sky_at(a[1], a[4], a[2], a[3])
         g.cam.p = v3(a[5], a[6], a[7])
         g.cam.f = v3(cosf(a[8]) * cosf(a[9]), sinf(a[9]), sinf(a[8]) * cosf(a[9]))
@@ -151,6 +161,11 @@ pub fn vm_debug(h: u64, a: [f32]) {
         g.mode = MODE_COUNT
         g.clock = 2.99
         secs = a[4]
+        if a[5] > 0.0 {
+            // Hold the opening shots instead.
+            g.mode = MODE_INTRO
+            g.clock = a[5]
+        }
     } else if code == 2 {
         secs = a[1]
     } else {
@@ -160,6 +175,16 @@ pub fn vm_debug(h: u64, a: [f32]) {
         g.t = a[3]
         g.to_garage()
         g.clock = 2.0
+        if a[5] > 0.0 {
+            // Orbit the turntable without the interface: angle, distance, height, aim height, lens.
+            let at = SPOT.add(v3(0.0, a[7], 0.0))
+            g.free = true
+            g.r.indoor = true
+            g.cam.p = SPOT.add(v3(sinf(a[4]) * a[5], a[6], cosf(a[4]) * a[5]))
+            g.cam.f = at.sub(g.cam.p).norm()
+            g.cam.fov = a[8]
+            g.look = Look {}
+        }
     }
     g.pad = Pad {}
     let n = (secs * 60.0).to_u32()

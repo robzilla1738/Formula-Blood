@@ -17,6 +17,9 @@ const TX_BLOOM: u32 = 13
 const TX_LDR: u32 = 19
 const TX_RZ: u32 = 20
 const TX_CZ: u32 = 21
+const TX_DOF: u32 = 22
+const TX_HIST: u32 = 23
+const TX_TYPE: u32 = 25
 const TX_NOCUBE: u32 = 30
 const TX_NO2D: u32 = 31
 
@@ -36,6 +39,8 @@ const PR_CAR: u32 = 13
 const PR_ZCAR: u32 = 14
 const PR_DECAL: u32 = 15
 const PR_HUD: u32 = 16
+const PR_TAA: u32 = 17
+const PR_DOF: u32 = 18
 
 const FB_MS: u32 = 1
 const FB_HDR: u32 = 2
@@ -46,6 +51,8 @@ const FB_LDR: u32 = 11
 const FB_SH0: u32 = 12
 const FB_SH1: u32 = 13
 const FB_CUBE: u32 = 14
+const FB_HIST: u32 = 20
+const FB_DOF: u32 = 22
 
 const UB_FRAME: u32 = 50
 const UB_VIEW: u32 = 51
@@ -65,7 +72,9 @@ pub struct Sky {
 }
 
 @derive(Copy)
-pub struct Look { pub speed: f32 = 0.0, pub fade: f32 = 0.0, pub grey: f32 = 0.0, pub hurt: f32 = 0.0 }
+pub struct Look { pub speed: f32 = 0.0, pub fade: f32 = 0.0, pub grey: f32 = 0.0, pub hurt: f32 = 0.0,
+    /// Lens: distance in focus and blur strength; 0 keeps everything sharp.
+    pub focus: f32 = 0.0, pub lens: f32 = 0.0, pub dt: f32 = 0.016 }
 
 /// A run of instances to draw from one index range.
 @derive(Copy)
@@ -110,6 +119,15 @@ pub struct Render {
     pub far_vp: M4
     pub warm: u32
     pub slow: f32
+    /// Last frame's view and car poses: the raw material for temporal smoothing and motion blur.
+    pub was_vp: M4
+    pub was_p: V3
+    pub was_f: V3
+    pub was: Vec<(f32, M4)>
+    pub cut: bool
+    pub indoor: bool
+    pub room: Range
+    pub env_at: V3
 }
 
 pub fn Render.new(mobile: bool) -> Render {
@@ -117,6 +135,7 @@ pub fn Render.new(mobile: bool) -> Render {
         g: Gfx { c: [] }, mobile, w: 0, h: 0, sw: 0, sh: 0, scale: if mobile { 0.62 } else { 1.0 },
         inst: [], near: [], cast: [], mirror: [], cars: [], cm: CarMeshes.new(), hud: [], skids: [], loose: [], dyns: [], sprites: [], frame: 0, props: [Range {}; 16],
         far_at: v3(9999.0, 0.0, 0.0), far_sun: v3(0.0, 1.0, 0.0), far_vp: M4.ident(), warm: 0, slow: 0.0,
+        was_vp: M4.ident(), was_p: v3(0.0, -99.0, 0.0), was_f: v3(1.0, 0.0, 0.0), was: [], cut: true, indoor: false, room: Range {}, env_at: v3(0.0, 1.0, 0.0),
     }
 }
 
@@ -145,13 +164,15 @@ pub fn Render.programs(mut r: Render) {
     r.g.program(PR_AIR, none, V_FULL, join3(G_COMMON, F_AIR, ""))
     r.g.program(PR_DOWN, none, V_FULL, join3(G_COMMON, F_DOWN, ""))
     r.g.program(PR_UP, none, V_FULL, join3(G_COMMON, F_UP, ""))
-    r.g.program(PR_FINAL, none, V_FULL, join3(G_COMMON, F_FINAL, ""))
+    r.g.program(PR_FINAL, none, V_FULL, join3(G_COMMON, G_MOVE, F_FINAL))
     r.g.program(PR_FXAA, none, V_FULL, F_FXAA)
+    r.g.program(PR_TAA, none, V_FULL, join3(G_COMMON, G_MOVE, F_TAA))
+    r.g.program(PR_DOF, none, V_FULL, join3(G_COMMON, F_DOF, ""))
     r.g.program(PR_RAIN, none, join3(G_COMMON, V_RAIN, ""), join3(G_COMMON, F_RAIN, ""))
     r.g.program(PR_SPRITE, none, join3(G_COMMON, V_SPRITE, ""), join3(G_COMMON, F_SPRITE, ""))
 }
 
-fn Render.cube_size(r: Render) -> u32 { if r.mobile { 64 } else { 128 } }
+fn Render.cube_size(r: Render) -> u32 { if r.mobile { 128 } else { 256 } }
 fn Render.shadow_size(r: Render) -> u32 { if r.mobile { 1024 } else { 2048 } }
 
 /// Targets whose size never changes.
@@ -171,12 +192,32 @@ pub fn Render.fixed_targets(mut r: Render) {
 
 fn half(x: u32, d: u32) -> u32 { if x / d < 2 { 2 } else { x / d } }
 
-/// Targets that follow the canvas and the adaptive resolution.
-pub fn Render.sized_targets(mut r: Render, w: u32, h: u32) {
+/// Targets the size of the canvas: history, lens blur and the graded picture.
+pub fn Render.canvas_targets(mut r: Render, w: u32, h: u32) {
     r.w = w
     r.h = h
-    r.sw = fmax(w.to_f32() * r.scale, 16.0).to_u32()
-    r.sh = fmax(h.to_f32() * r.scale, 16.0).to_u32()
+    for k in 0u32..2 {
+        r.g.texture(TX_HIST + k, T_2D, F_HDR, w, h, 1, 1, S_LINEAR)
+        r.g.target(FB_HIST + k, TX_HIST + k, 0, 0, 0, 1, w, h)
+    }
+    r.g.texture(TX_DOF, T_2D, F_HDR, half(w, 2), half(h, 2), 1, 1, S_LINEAR)
+    r.g.target(FB_DOF, TX_DOF, 0, 0, 0, 1, half(w, 2), half(h, 2))
+    let d: u32 = 2
+    for k in 0..6 {
+        r.g.texture(TX_BLOOM + k.to_u32(), T_2D, F_HDR, half(w, d), half(h, d), 1, 1, S_LINEAR)
+        r.g.target(FB_BLOOM + k.to_u32(), TX_BLOOM + k.to_u32(), 0, 0, 0, 1, half(w, d), half(h, d))
+        d *= 2
+    }
+    r.g.texture(TX_LDR, T_2D, F_RGBA8, w, h, 1, 1, S_LINEAR)
+    r.g.target(FB_LDR, TX_LDR, 0, 0, 0, 1, w, h)
+    r.cut = true
+    r.scene_targets()
+}
+
+/// Targets that follow the adaptive resolution; the temporal pass rebuilds full size from them.
+pub fn Render.scene_targets(mut r: Render) {
+    r.sw = fmax(r.w.to_f32() * r.scale, 16.0).to_u32()
+    r.sh = fmax(r.h.to_f32() * r.scale, 16.0).to_u32()
     let (a, b) = (r.sw, r.sh)
     r.g.texture(TX_HDR, T_2D, F_HDR, a, b, 1, 1, S_LINEAR)
     r.g.texture(TX_Z, T_2D, F_Z24, a, b, 1, 1, 0)
@@ -189,14 +230,19 @@ pub fn Render.sized_targets(mut r: Render, w: u32, h: u32) {
     r.g.target(FB_REFL, TX_REFL, 0, TX_RZ, 0, 1, ra, rb)
     r.g.texture(TX_AIR, T_2D, F_HDR, ra, rb, 1, 1, S_LINEAR)
     r.g.target(FB_AIR, TX_AIR, 0, 0, 0, 1, ra, rb)
-    let d: u32 = 2
-    for k in 0..6 {
-        r.g.texture(TX_BLOOM + k.to_u32(), T_2D, F_HDR, half(a, d), half(b, d), 1, 1, S_LINEAR)
-        r.g.target(FB_BLOOM + k.to_u32(), TX_BLOOM + k.to_u32(), 0, 0, 0, 1, half(a, d), half(b, d))
-        d *= 2
+}
+
+/// The low-discrepancy sequence behind sub-pixel camera jitter.
+fn halton(i: u32, b: u32) -> f32 {
+    let f: f32 = 1.0
+    let x: f32 = 0.0
+    let k = i
+    while k > 0 {
+        f /= b.to_f32()
+        x += f * (k % b).to_f32()
+        k = k / b
     }
-    r.g.texture(TX_LDR, T_2D, F_RGBA8, a, b, 1, 1, S_LINEAR)
-    r.g.target(FB_LDR, TX_LDR, 0, 0, 0, 1, a, b)
+    x
 }
 
 fn mixv(a: V3, b: V3, t: f32) -> V3 { a.lerp(b, sat(t)) }
@@ -208,22 +254,22 @@ pub fn sky_at(hour: f32, cloud: f32, wet: f32, rain: f32) -> Sky {
     let e = sun.y
     let night = 1.0 - smooth(-0.13, 0.05, e)
     let low = smooth(0.42, 0.0, e)
-    let zen = mixv(mixv(v3(0.09, 0.25, 0.66), v3(0.10, 0.14, 0.34), low), v3(0.0035, 0.0055, 0.0125), night)
-    let hor = mixv(mixv(v3(0.42, 0.60, 0.86), v3(0.66, 0.40, 0.30), low), v3(0.010, 0.011, 0.017), night)
+    let zen = mixv(mixv(v3(0.085, 0.215, 0.56), v3(0.10, 0.14, 0.34), low), v3(0.0035, 0.0055, 0.0095), night)
+    let hor = mixv(mixv(v3(0.50, 0.70, 0.95), v3(0.66, 0.40, 0.30), low), v3(0.010, 0.011, 0.017), night)
     // The blue hour: violet over the water while the last light goes.
     let dusk = smooth(-0.42, -0.16, e) * smooth(0.10, -0.06, e)
     zen = zen.add(v3(0.020, 0.022, 0.095).scale(dusk))
     hor = hor.add(v3(0.085, 0.020, 0.075).scale(dusk))
     let grey = v3(0.42, 0.46, 0.52).scale(mix(1.0, 0.024, night) * mix(1.0, 0.55, low))
     let over = cloud * 0.8
-    let suncol = mixv(v3(1.0, 0.92, 0.78).scale(11.0), v3(1.0, 0.42, 0.13).scale(9.0), low).scale(smooth(-0.045, 0.06, e) * (1.0 - over * 0.9))
+    let suncol = mixv(v3(1.0, 0.90, 0.73).scale(13.5), v3(1.0, 0.42, 0.13).scale(9.0), low).scale(smooth(-0.045, 0.06, e) * (1.0 - over * 0.9))
     let moon = v3(-0.42, 0.40, -0.62).norm()
     let use_moon = e < -0.045
     Sky {
         hour, sun, night, key: if use_moon { moon } else { v3(sun.x, fmax(sun.y, 0.035), sun.z).norm() },
         keyc: if use_moon { v3(0.42, 0.55, 0.95).scale(0.085 * smooth(-0.045, -0.16, e) * (1.0 - over * 0.7)) } else { suncol },
         zen: mixv(zen, grey, over), hor: mixv(hor, grey.scale(1.15), over),
-        amb: mix(mix(1.25, 1.7, low), 1.5, night), exp: mix(mix(0.66, 1.55, low), 2.35, night), fog: mix(0.00045, 0.0016, night) + rain * 0.0016 + cloud * 0.0004,
+        amb: mix(mix(1.25, 1.7, low), 1.5, night), exp: mix(mix(1.16, 1.55, low), 2.35, night), fog: mix(0.00034, 0.0016, night) + rain * 0.0016 + cloud * 0.0004,
         lamp: smooth(0.10, -0.03, e), cloud, wet, rain,
     }
 }
@@ -301,6 +347,10 @@ fn Render.view(mut r: Render, id: u32, vp: M4, p: V3, pass: f32, w: u32, h: u32)
 }
 
 fn Render.statics(mut r: Render, city: City, f: Frustum, eye: V3, far: f32) {
+    if r.indoor {
+        r.g.draw(2, r.room.first, r.room.count, 1)
+        return
+    }
     for c in city.chunks {
         if f.box(c.lo, c.hi) {
             let dx = fmax(fmax(c.lo.x - eye.x, eye.x - c.hi.x), 0.0)
@@ -325,6 +375,10 @@ fn draw_batches(mut g: Gfx, list: Vec<Batch>, depth: bool) {
             g.d(2, s.wb, s.wr, s.cowl, s.rf)
             g.d(3, s.rr, s.deck, s.trunk, s.gb)
             g.d(4, s.gr, s.clear, s.nose, s.square)
+            let q = face_of(b.model, s)
+            g.d(5, q.low.x, q.low.y, q.low.z, q.oval)
+            g.d(6, q.cor.x, q.cor.y, q.cor.z, q.cor_h)
+            g.d(7, q.gril.x, q.gril.y, q.gril.z, 0.0)
         }
         g.draw(b.vao, b.r.first, b.r.count, b.n)
     }
@@ -333,6 +387,8 @@ fn draw_batches(mut g: Gfx, list: Vec<Batch>, depth: bool) {
 /// Sorts this frame's cars into instance runs: bodies by model and distance, then wheels and extras.
 fn Render.emit_cars(mut r: Render, f: Frustum, eye: V3) {
     let lod: f32 = if r.mobile { 13.0 } else { 26.0 }
+    // The first sixteen cars carry a tag into the picture so later passes know how each one moved.
+    for k in 0..r.cars.len() { if k < 16 { r.cars[k].flags = r.cars[k].flags | ((k.to_u32() + 1) << 8) } }
     for k in 0..N_MODELS {
         for far in 0..2 {
             let base = r.texels()
@@ -348,8 +404,8 @@ fn Render.emit_cars(mut r: Render, f: Frustum, eye: V3) {
             }
             if n > 0 {
                 let i = k.to_u64()
-                r.near.push(Batch { r: if far == 1 { r.cm.far[i] } else { r.cm.near[i] }, base, n, vao: 3, prog: PR_CAR, model: k })
-                r.mirror.push(Batch { r: r.cm.far[i], base, n, vao: 3, prog: PR_CAR, model: k })
+                r.near.push(Batch { r: if far == 1 { r.cm.far[i] } else { r.cm.near[i] }, base, n, vao: 10 + k, prog: PR_CAR, model: k })
+                r.mirror.push(Batch { r: r.cm.far[i], base, n, vao: 10 + k, prog: PR_CAR, model: k })
             }
         }
         // Every nearby car casts a shadow even when it is out of view.
@@ -361,7 +417,7 @@ fn Render.emit_cars(mut r: Render, f: Frustum, eye: V3) {
                 n += 1
             }
         }
-        if n > 0 { r.cast.push(Batch { r: r.cm.far[k.to_u64()], base, n, vao: 3, prog: PR_CAR, model: k }) }
+        if n > 0 { r.cast.push(Batch { r: r.cm.far[k.to_u64()], base, n, vao: 10 + k, prog: PR_CAR, model: k }) }
     }
     for rim in 0u32..5 {
         for far in 0..2 {
@@ -386,7 +442,7 @@ fn Render.emit_cars(mut r: Render, f: Frustum, eye: V3) {
                             let sn = sinf(sp) * s.wr
                             let wide = s.wr * (if two && front { 0.70f32 } else if s.kind == 2 { 1.15f32 } else { 1.0f32 })
                             let roll = M4.basis(v3(wide, 0.0, 0.0), v3(0.0, cs, sn), v3(0.0, -sn, cs), v3(0.0, 0.0, 0.0))
-                            push_row(mut r.inst, c.m.mul(hub).mul(roll), 0.0, 0.0, 0.0, 0.0)
+                            push_row(mut r.inst, c.m.mul(hub).mul(roll), 0.0, 0.0, (c.flags & 7936).to_f32(), 0.0)
                             n += 1
                         }
                     }
@@ -401,6 +457,25 @@ fn Render.emit_cars(mut r: Render, f: Frustum, eye: V3) {
             }
         }
     }
+    // Discs and calipers hang on the hubs of nearby cars.
+    let hubs = r.texels()
+    let nh: u32 = 0
+    for c in r.cars {
+        let s = spec_of(c.model)
+        let at = v3(c.m.m[12], c.m.m[13], c.m.m[14])
+        if s.kind != 1 && at.sub(eye).len2() < lod * lod * 0.6 && f.sphere(at, 3.6) {
+            for q in 0..4 {
+                let left = q % 2 == 0
+                let front = q < 2
+                let p = v3((s.hw - 0.125) * (if left { 1.0f32 } else { -1.0f32 }), s.wr + c.sus[q], s.wb * 0.5 * (if front { 1.0f32 } else { -1.0f32 }))
+                let hub = M4.yaw(p, (if front { c.steer } else { 0.0f32 }) + (if left { 0.0f32 } else { PI }))
+                for e in 0..12 { hub.m[e] *= s.wr }
+                push_row(mut r.inst, c.m.mul(hub), 0.0, 0.0, (c.flags & 7936).to_f32(), 0.0)
+                nh += 1
+            }
+        }
+    }
+    if nh > 0 { r.near.push(Batch { r: r.cm.brake, base: hubs, n: nh, vao: 3, prog: PR_PROP }) }
     for kind in 1..3 {
         let base = r.texels()
         let n: u32 = 0
@@ -449,6 +524,8 @@ fn Render.gather(mut r: Render, city: City, f: Frustum, eye: V3, cast: bool) {
                     if p.kind == kind.to_u32() && p.s > 0.0 {
                         let d2 = (p.p.x - eye.x) * (p.p.x - eye.x) + (p.p.z - eye.z) * (p.p.z - eye.z)
                         let lim = if cast { 62.0 } else { reach[kind] * k }
+                        // A post between the lens and the car is simply not filmed.
+                        if !cast && d2 < 9.0 && (kind < 3 || kind == 4) { continue }
                         if d2 < lim * lim && (cast || f.sphere(p.p.add(v3(0.0, size[kind] * 0.5, 0.0)), size[kind])) {
                             let m = M4.yaw(p.p, p.yaw)
                             for e in 0..12 { m.m[e] *= p.s }
@@ -473,8 +550,8 @@ fn Render.gather(mut r: Render, city: City, f: Frustum, eye: V3, cast: bool) {
     let _ = q0
 }
 
-fn Render.frame_block(mut r: Render, s: Sky, t: f32, sh0: M4, sh1: M4, signal: f32) {
-    let v: Vec<f32> = Vec.with_capacity(320)
+fn Render.frame_block(mut r: Render, s: Sky, t: f32, sh0: M4, sh1: M4, signal: f32, jx: f32, jy: f32, shutter: f32) {
+    let v: Vec<f32> = Vec.with_capacity(512)
     for x in [t, s.night, s.wet, s.rain] { v.push(x) }
     pushv(mut v, s.key, 0.0)
     pushv(mut v, s.keyc, s.amb)
@@ -487,7 +564,7 @@ fn Render.frame_block(mut r: Render, s: Sky, t: f32, sh0: M4, sh1: M4, signal: f
     pushm(mut v, sh0)
     pushm(mut v, sh1)
     let z = r.shadow_size().to_f32()
-    for x in [2.0 * SH_NEAR / z, 2.0 * SH_FAR / z, 1.0 / z, 0.0] { v.push(x) }
+    for x in [2.0 * SH_NEAR / z, 2.0 * SH_FAR / z, 1.0 / z, if r.mobile { 7.0 } else { 8.0 }] { v.push(x) }
     while v.len() < 80 { v.push(0.0) }
     for i in 0..nd {
         let l = r.dyns[i]
@@ -495,7 +572,23 @@ fn Render.frame_block(mut r: Render, s: Sky, t: f32, sh0: M4, sh1: M4, signal: f
         pushv(mut v, l.d, l.cone)
         pushv(mut v, l.c, 0.0)
     }
+    while v.len() < 200 { v.push(0.0) }
+    pushm(mut v, r.was_vp)
+    for x in [jx, jy, shutter, (r.frame % 64).to_f32()] { v.push(x) }
+    pushv(mut v, r.env_at, if r.indoor { 1.0 } else { 0.0 })
     while v.len() < 320 { v.push(0.0) }
+    // How each tagged car moved: this frame's point to last frame's.
+    for k in 0..r.cars.len() {
+        if k < 16 {
+            let c = r.cars[k]
+            let d = M4.ident()
+            for q in r.was { if q.0 == c.seed && q.1.m[12] != 0.0 { d = q.1.mul(c.m.inverse()) } }
+            for e in 0..3 { for x in [d.m[e], d.m[4 + e], d.m[8 + e], d.m[12 + e]] { v.push(x) } }
+        }
+    }
+    r.was.clear()
+    for c in r.cars { r.was.push((c.seed, c.m)) }
+    while v.len() < 512 { v.push(0.0) }
     r.g.buffer_f32(UB_FRAME, 2, v)
 }
 
@@ -518,8 +611,10 @@ fn light_vp(at: V3, key: V3, ext: f32, size: f32) -> M4 {
 pub fn Render.draw(mut r: Render, city: City, cam: Cam, focus: V3, s: Sky, t: f32, signal: f32, look: Look) {
     let aspect = r.sw.to_f32() / r.sh.to_f32()
     let f = frustum_of(cam, aspect)
-    r.gather(city, f, cam.p, false)
-    if s.key.y > 0.0 { r.gather(city, f, focus, true) }
+    if !r.indoor {
+        r.gather(city, f, cam.p, false)
+        if s.key.y > 0.0 { r.gather(city, f, focus, true) }
+    }
     // Ground decals reuse the car transforms in one run of their own.
     let dec = r.texels()
     let nd: u32 = 0
@@ -552,15 +647,26 @@ pub fn Render.draw(mut r: Render, city: City, cam: Cam, focus: V3, s: Sky, t: f3
     }
     let size = r.shadow_size()
     let sh0 = light_vp(focus.mad(v3(cam.f.x, 0.0, cam.f.z), 20.0), s.key, SH_NEAR, size.to_f32())
-    let redo = r.far_at.sub(focus).len2() > 900.0 || r.far_sun.dot(s.key) < 0.99995
+    let redo = !r.indoor && (r.far_at.sub(focus).len2() > 900.0 || r.far_sun.dot(s.key) < 0.99995)
     if redo {
         r.far_at = focus
         r.far_sun = s.key
         r.far_vp = light_vp(focus.mad(v3(cam.f.x, 0.0, cam.f.z), 70.0), s.key, SH_FAR, size.to_f32())
     }
-    r.frame_block(s, t, sh0, r.far_vp, signal)
+    if r.was_p.sub(cam.p).len2() > 150.0 || r.was_f.dot(cam.f) < 0.5 { r.cut = true }
+    let seq = r.frame % (if r.scale < 0.95 { 16u32 } else { 8u32 }) + 1
+    let jx = halton(seq, 2) - 0.5
+    let jy = halton(seq, 3) - 0.5
+    let view = M4.look(cam.p, cam.f, cam.up)
     let proj = M4.perspective(cam.fov, aspect, 0.12, 3200.0)
-    let vp = proj.mul(M4.look(cam.p, cam.f, cam.up))
+    let flat = proj.mul(view)
+    if r.cut { r.was_vp = flat }
+    r.env_at = v3(focus.x, 1.7, focus.z)
+    r.frame_block(s, t, sh0, r.far_vp, signal, jx, jy, if r.cut { 0.0 } else { clampf(0.0095 / fmax(look.dt, 0.004), 0.2, 1.3) })
+    // Nudge the whole picture by a fraction of a pixel; clip w is -z.
+    proj.m[8] -= jx * 2.0 / r.sw.to_f32()
+    proj.m[9] -= jy * 2.0 / r.sh.to_f32()
+    let vp = proj.mul(view)
     r.view(0, vp, cam.p, 0.0, r.sw, r.sh)
     let rw = half(r.sw, 2)
     let rh = half(r.sh, 2)
@@ -582,9 +688,9 @@ pub fn Render.draw(mut r: Render, city: City, cam: Cam, focus: V3, s: Sky, t: f3
     r.g.state(ST_DEPTH | ST_WRITE | ST_OFFSET | ST_NOCOLOR)
     r.g.bind_ubo(1, UB_VIEW + 2)
     r.g.use_program(PR_ZWORLD)
-    r.statics(city, everything, focus, 110.0)
+    if !r.indoor { r.statics(city, everything, focus, 110.0) }
     draw_batches(mut r.g, r.cast, true)
-    if redo {
+    if redo && !r.indoor {
         r.view(3, r.far_vp, cam.p, 0.0, size, size)
         r.g.bind_target(FB_SH1, size, size)
         r.g.clear(2)
@@ -595,12 +701,12 @@ pub fn Render.draw(mut r: Render, city: City, cam: Cam, focus: V3, s: Sky, t: f3
     r.g.bind_tex(3, TX_SHADOW)
 
     // 2. One face of the surroundings per frame; all six while warming up.
-    let faces: u32 = if r.warm < 2 { 6 } else { 1 }
+    let faces: u32 = if r.warm < 2 { 6 } else if r.mobile { 1 } else { 2 }
     let cs = r.cube_size()
-    let cp = v3(focus.x, 1.7, focus.z)
+    let cp = r.env_at
     r.g.bind_tex(6, TX_NOCUBE)
     for q in 0..faces {
-        let k = (r.frame + q) % 6
+        let k = (r.frame * faces + q) % 6
         let dir: [V3; 6] = [v3(1.0, 0.0, 0.0), v3(-1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, -1.0, 0.0), v3(0.0, 0.0, 1.0), v3(0.0, 0.0, -1.0)]
         let ups: [V3; 6] = [v3(0.0, -1.0, 0.0), v3(0.0, -1.0, 0.0), v3(0.0, 0.0, 1.0), v3(0.0, 0.0, -1.0), v3(0.0, -1.0, 0.0), v3(0.0, -1.0, 0.0)]
         let cc = Cam { p: cp, f: dir[k.to_u64()], up: ups[k.to_u64()], fov: PI * 0.5 }
@@ -624,7 +730,7 @@ pub fn Render.draw(mut r: Render, city: City, cam: Cam, focus: V3, s: Sky, t: f3
     r.g.clear(3)
     r.g.state(OPAQUE | ST_FRONT)
     let sea = cam.p.z > Z_MAX - 90.0
-    if s.wet > 0.02 || sea {
+    if s.wet > 0.02 || sea || r.indoor {
         r.g.use_program(PR_WORLD)
         r.statics(city, f, cam.p, if r.mobile { 240.0 } else { 420.0 })
         r.g.state(ST_DEPTH | ST_WRITE)
@@ -664,7 +770,7 @@ pub fn Render.draw(mut r: Render, city: City, cam: Cam, focus: V3, s: Sky, t: f3
         r.g.d(0, dec.to_f32(), 0.0, 0.0, 0.0)
         r.g.d(1, 1.35, 2.85, 0.0, 0.0)
         r.g.draw_none(6, nd)
-        if s.night > 0.05 {
+        if s.night > 0.05 && !r.indoor {
             r.g.d(1, 5.2, 11.0, 12.6, 1.0)
             r.g.d(2, s.night * 4.2, 0.0, 0.0, 0.0)
             r.g.draw_none(6, nd)
@@ -695,13 +801,31 @@ pub fn Render.draw(mut r: Render, city: City, cam: Cam, focus: V3, s: Sky, t: f3
     r.g.use_program(PR_AIR)
     r.g.d(0, 0.55 + s.rain * 0.9, 0.0, 0.0, 0.0)
     r.g.fullscreen()
+    // Fold this frame into the running average: smooth edges, quiet noise, full resolution.
+    let new = r.frame % 2
+    r.g.bind_target(FB_HIST + new, r.w, r.h)
+    r.g.bind_tex(10, TX_HDR)
+    r.g.bind_tex(12, TX_AIR)
+    r.g.bind_tex(14, TX_HIST + 1 - new)
+    r.g.use_program(PR_TAA)
+    r.g.d(0, if r.cut { 1.0 } else { 0.0 }, r.w.to_f32(), r.h.to_f32(), r.sw.to_f32() / r.w.to_f32())
+    r.g.fullscreen()
+    let shot = TX_HIST + new
+    if look.lens > 0.0 {
+        r.g.bind_target(FB_DOF, half(r.w, 2), half(r.h, 2))
+        r.g.bind_tex(10, shot)
+        r.g.use_program(PR_DOF)
+        r.g.d(0, look.focus, look.lens, if r.mobile { 28.0 } else { 64.0 }, aspect)
+        r.g.fullscreen()
+        r.g.bind_tex(15, TX_DOF)
+    }
     r.g.use_program(PR_DOWN)
     let d: u32 = 1
     for k in 0..6 {
-        let src = if k == 0 { TX_HDR } else { TX_BLOOM + k.to_u32() - 1 }
-        r.g.bind_target(FB_BLOOM + k.to_u32(), half(r.sw, d * 2), half(r.sh, d * 2))
+        let src = if k == 0 { shot } else { TX_BLOOM + k.to_u32() - 1 }
+        r.g.bind_target(FB_BLOOM + k.to_u32(), half(r.w, d * 2), half(r.h, d * 2))
         r.g.bind_tex(10, src)
-        r.g.d(0, 1.0 / half(r.sw, d).to_f32(), 1.0 / half(r.sh, d).to_f32(), if k == 0 { 1.0 } else { 0.0 }, 0.0)
+        r.g.d(0, 1.0 / half(r.w, d).to_f32(), 1.0 / half(r.h, d).to_f32(), if k == 0 { 1.0 } else { 0.0 }, 0.0)
         r.g.fullscreen()
         d *= 2
     }
@@ -710,22 +834,23 @@ pub fn Render.draw(mut r: Render, city: City, cam: Cam, focus: V3, s: Sky, t: f3
     for q in 0..5 {
         let k = 4 - q.to_u32()
         let e: u32 = 2 << k
-        r.g.bind_target(FB_BLOOM + k, half(r.sw, e), half(r.sh, e))
+        r.g.bind_target(FB_BLOOM + k, half(r.w, e), half(r.h, e))
         r.g.bind_tex(10, TX_BLOOM + k + 1)
-        r.g.d(0, 0.7 / half(r.sw, e * 2).to_f32(), 0.7 / half(r.sh, e * 2).to_f32(), 0.92, 0.0)
+        r.g.d(0, 0.7 / half(r.w, e * 2).to_f32(), 0.7 / half(r.h, e * 2).to_f32(), 0.92, 0.0)
         r.g.fullscreen()
     }
 
-    // 6. Grade, then smooth to the canvas.
+    // 6. Motion blur, grade, then a last clean-up on the way to the canvas.
     r.g.state(0)
-    r.g.bind_target(FB_LDR, r.sw, r.sh)
-    r.g.bind_tex(10, TX_HDR)
-    r.g.bind_tex(12, TX_AIR)
+    r.g.bind_target(FB_LDR, r.w, r.h)
+    r.g.bind_tex(10, shot)
+    r.g.bind_tex(12, TX_HDR)
     r.g.bind_tex(13, TX_BLOOM)
+    r.g.bind_tex(14, TX_BLOOM + 2)
     r.g.use_program(PR_FINAL)
-    r.g.d(0, sat((look.speed - 14.0) / 45.0), mix(0.055, 0.105, s.night), 0.0, 0.0)
-    r.g.d(1, mix(1.38, 1.28, s.night), 1.34, look.grey, look.fade)
-    r.g.d(2, look.hurt, 0.0, 0.0, 0.0)
+    r.g.d(0, if look.speed > 1.0 { 1.0 } else { 0.0 }, mix(0.035, 0.070, s.night), if r.mobile { 0.0 } else { mix(0.010, 0.040, s.night) }, 0.0)
+    r.g.d(1, mix(1.34, 1.28, s.night), mix(1.32, 1.24, s.night), look.grey, look.fade)
+    r.g.d(2, look.hurt, look.lens, 0.0, 0.0)
     r.g.fullscreen()
     r.g.bind_target(0, r.w, r.h)
     r.g.bind_tex(10, TX_LDR)
@@ -735,9 +860,14 @@ pub fn Render.draw(mut r: Render, city: City, cam: Cam, focus: V3, s: Sky, t: f3
     if nh > 0 {
         r.g.state(ST_ALPHA)
         r.g.use_program(PR_HUD)
+        r.g.bind_tex(8, TX_TYPE)
         r.g.d(0, hud.to_f32(), r.w.to_f32(), r.h.to_f32(), 0.0)
         r.g.draw_none(6, nh)
     }
+    r.was_vp = flat
+    r.was_p = cam.p
+    r.was_f = cam.f
+    r.cut = false
     r.frame += 1
     r.warm += 1
 }
@@ -746,12 +876,12 @@ pub fn Render.draw(mut r: Render, city: City, cam: Cam, focus: V3, s: Sky, t: f3
 pub fn Render.adapt(mut r: Render, dt: f32) {
     if r.warm < 40 { return }
     r.slow = mix(r.slow, dt, 0.04)
-    let want: f32 = if r.slow > 0.0215 { r.scale * 0.88 } else if r.slow < 0.0125 && r.slow > 0.0 { r.scale * 1.06 } else { r.scale }
+    let want: f32 = if r.slow > 0.0215 { r.scale * 0.88 } else if r.slow < 0.0095 && r.slow > 0.0 { r.scale * 1.06 } else { r.scale }
     let top: f32 = 1.0
     let next = clampf(want, 0.42, top)
     if absf(next - r.scale) > 0.03 && r.warm > 150 {
         r.scale = next
-        r.sized_targets(r.w, r.h)
+        r.scene_targets()
         r.warm = 60
         r.slow = 0.016
     }

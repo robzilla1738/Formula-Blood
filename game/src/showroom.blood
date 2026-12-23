@@ -1,0 +1,170 @@
+/// The garage: a closed set built around the parked car, lit by a honeycomb of light tubes.
+namespace vermilion
+
+pub const SHOW_X0: f32 = -10.5
+pub const SHOW_X1: f32 = 10.0
+pub const SHOW_Z: f32 = 9.5
+pub const SHOW_H: f32 = 5.0
+pub const M_SHOW: u32 = 14
+
+/// A straight light tube between two points in the plane of the ceiling.
+fn Mesh.tubelight(mut m: Mesh, a: V3, b: V3, w: f32) {
+    let d = b.sub(a).norm()
+    let s = d.cross(v3(0.0, 1.0, 0.0)).norm().scale(w * 0.5)
+    let up = v3(0.0, w * 0.8, 0.0)
+    m.quad(a.sub(s), a.add(s), b.add(s), b.sub(s))
+    m.quad(a.add(s), a.add(s).add(up), b.add(s).add(up), b.add(s))
+    m.quad(b.sub(s), b.sub(s).add(up), a.sub(s).add(up), a.sub(s))
+}
+
+pub fn build_showroom(mut m: Mesh, at: V3) -> Range {
+    let first = m.mark()
+    let x0 = at.x + SHOW_X0
+    let x1 = at.x + SHOW_X1
+    let z0 = at.z - SHOW_Z
+    let z1 = at.z + SHOW_Z
+    let h = SHOW_H
+    // Floor.
+    m.set(mat4b(M_SHOW, 0, 0, 0), 0xffffffff)
+    m.quad(v3(x0, 0.0, z1), v3(x1, 0.0, z1), v3(x1, 0.0, z0), v3(x0, 0.0, z0))
+    // Ceiling: black, with ducts and a service rail.
+    m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.10, 0.10, 0.11, 1.0))
+    m.quad(v3(x0, h, z0), v3(x1, h, z0), v3(x1, h, z1), v3(x0, h, z1))
+    m.tex(L_METAL, 16, rgba(0.10, 0.10, 0.11, 1.0))
+    for k in 0..3 {
+        let z = at.z - 7.2 + k.to_f32() * 7.2
+        m.tube(v3(x0, h - 0.34, z), v3(x1, h - 0.34, z), 0.20, 0.20, 14, false)
+        for q in 0..10 { m.tube(v3(x0 + 1.0 + q.to_f32() * 2.1, h - 0.34, z), v3(x0 + 1.05 + q.to_f32() * 2.1, h - 0.34, z), 0.215, 0.215, 14, false) }
+    }
+    // Side and rear walls in cast concrete, panel by panel, with shadow gaps between.
+    for side in 0..2 {
+        let z = if side == 0 { z0 } else { z1 }
+        let n: f32 = if side == 0 { 1.0 } else { -1.0 }
+        m.tex(L_CONCRETE, 1, rgba(0.020, 0.020, 0.022, 1.0))
+        m.aabb(v3(x0, 0.0, z - 0.3), v3(x1, h, z + 0.001 * n + 0.0), ALL)
+        for k in 0..7 {
+            let xa = x0 + k.to_f32() * 2.95 + 0.04
+            m.tex(L_CONCRETE, 7, rgba(0.50, 0.51, 0.53, 1.0))
+            m.aabb(v3(xa, 0.12, fmin(z, z + n * 0.10)), v3(xa + 2.86, 2.72, fmax(z, z + n * 0.10)), ALL)
+            m.aabb(v3(xa, 2.80, fmin(z, z + n * 0.10)), v3(xa + 2.86, h, fmax(z, z + n * 0.10)), ALL)
+            // Tie holes left by the formwork.
+            m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.10, 0.10, 0.11, 1.0))
+            for q in 0..4 {
+                let p = v3(xa + 0.42 + (q % 2).to_f32() * 2.02, 0.75 + (q / 2).to_f32() * 1.35, z + n * 0.101)
+                m.tube(p, p.add(v3(0.0, 0.0, n * 0.002)), 0.022, 0.022, 10, true)
+            }
+        }
+        // One long line of light on each wall: it draws the highlight down the doors.
+        m.set(mat4b(M_GLOW, 170, 0, 0), if side == 0 { rgba(1.0, 0.94, 0.88, 1.0) } else { rgba(0.88, 0.95, 1.0, 1.0) })
+        m.aabb(v3(x0 + 1.2, 2.72, fmin(z, z + n * 0.14)), v3(x1 - 1.2, 2.80, fmax(z, z + n * 0.14)), ALL)
+    }
+    // Behind the car: dark timber battens washed from below by a red line.
+    m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.12, 0.12, 0.125, 1.0))
+    m.aabb(v3(x1, 0.0, z0), v3(x1 + 0.3, h, z1), ALL)
+    for k in 0..118 {
+        let z = z0 + 0.10 + k.to_f32() * 0.16
+        m.set(mat4b(M_PAINT, 0, 0, 0), if k % 3 == 0 { rgba(0.30, 0.235, 0.195, 1.0) } else { rgba(0.26, 0.205, 0.175, 1.0) })
+        m.aabb(v3(x1 - 0.09, 0.16, z), v3(x1, 3.75, z + 0.085), 63 - 1)
+    }
+    m.set(mat4b(M_GLOW, 120, 0, 0), rgba(1.0, 0.17, 0.08, 1.0))
+    m.aabb(v3(x1 - 0.15, 0.06, z0), v3(x1 - 0.11, 0.09, z1), ALL)
+    m.aabb(v3(x1 - 0.15, 3.80, z0), v3(x1 - 0.11, 3.83, z1), ALL)
+    // The name in the light.
+    let k: f32 = 0.82
+    let w = text_width("VERMILION") * k / 6.0
+    m.set(mat4b(M_TEXT, 105, 0, 0), rgba(1.0, 0.30, 0.16, 1.0))
+    m.text("VERMILION", v3(x1 - 0.17, 2.45, at.z - w * 0.5 - 3.1), v3(0.0, 0.0, 1.0), v3(0.0, 1.0, 0.0), k)
+    // The wall behind the camera: a roller door.
+    m.tex(L_METAL, 8, rgba(0.16, 0.165, 0.175, 1.0))
+    for q in 0..42 {
+        let y = q.to_f32() * 0.12
+        m.quad(v3(x0, y, z1), v3(x0, y, z0), v3(x0 + 0.03, y + 0.09, z0), v3(x0 + 0.03, y + 0.09, z1))
+        m.quad(v3(x0 + 0.03, y + 0.09, z1), v3(x0 + 0.03, y + 0.09, z0), v3(x0, y + 0.12, z0), v3(x0, y + 0.12, z1))
+    }
+    // Honeycomb of light over the car.
+    let r: f32 = 1.06
+    let y = h - 0.62
+    for i in 0..9 {
+        for j in 0..7 {
+            let cx = at.x - 6.4 + i.to_f32() * r * 1.5
+            let cz = at.z - 5.6 + j.to_f32() * r * 1.7320508 + (if i % 2 == 1 { r * 0.8660254 } else { 0.0f32 })
+            // Drop cells so the outline is ragged, as if it had been built to fit.
+            let e = absf(cx - at.x) / 6.6 + absf(cz - at.z) / 5.6
+            if e < 1.36 && e > 0.56 {
+                let red = (i + j * 3) % 11 == 4
+                m.set(mat4b(M_GLOW, if red { 150 } else { 128 }, 0, 0), if red { rgba(1.0, 0.20, 0.10, 1.0) } else { rgba(0.95, 0.975, 1.0, 1.0) })
+                // Three edges per cell; neighbours supply the rest.
+                for q in 0..6 {
+                    let own = q < 3 || e > 1.02
+                    if own {
+                        let a = (q.to_f32()) * PI / 3.0
+                        let b = (q.to_f32() + 1.0) * PI / 3.0
+                        let ra = r * 0.955
+                        m.tubelight(v3(cx + cosf(a) * ra, y, cz + sinf(a) * ra), v3(cx + cosf(b) * ra, y, cz + sinf(b) * ra), 0.055)
+                    }
+                }
+            }
+        }
+    }
+    // A long diffuser hung square to the car: one clean highlight from nose to tail.
+    let yaw: f32 = PI * 0.5 - 0.98
+    let dz = v3(cosf(0.98), 0.0, sinf(0.98))
+    let dx = v3(-dz.z, 0.0, dz.x)
+    for q in 0..3 {
+        let o = (q.to_f32() - 1.0) * 1.18
+        let hw: f32 = if q == 1 { 0.42 } else { 0.07 }
+        let c = v3(at.x, y - 0.12, at.z).mad(dx, o)
+        m.set(mat4b(M_GLOW, if q == 1 { 128 } else { 200 }, 0, 0), rgba(1.0, 0.985, 0.96, 1.0))
+        let a = c.mad(dz, -2.75).mad(dx, -hw)
+        let b = c.mad(dz, -2.75).mad(dx, hw)
+        let d = c.mad(dz, 2.75).mad(dx, hw)
+        let e = c.mad(dz, 2.75).mad(dx, -hw)
+        m.quad(a, b, d, e)
+        m.quad(e, d, b, a)
+    }
+    let _ = yaw
+    // Furniture along the far wall: tool chests, a tyre rack, a bench.
+    for q in 0..3 {
+        let x = x1 - 0.62
+        let z = at.z + 2.6 + q.to_f32() * 1.36
+        let tall = q == 1
+        m.set(mat4b(M_PAINT, 0, 0, 0), if tall { rgba(0.16, 0.16, 0.17, 1.0) } else { rgba(0.66, 0.11, 0.06, 1.0) })
+        m.aabb(v3(x - 0.30, 0.14, z), v3(x + 0.30, if tall { 1.72 } else { 0.98 }, z + 1.26), ALL)
+        let rows: u32 = if tall { 8 } else { 5 }
+        for d in 0..rows {
+            let yy = 0.22 + d.to_f32() * (if tall { 0.185f32 } else { 0.150f32 })
+            m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.05, 0.05, 0.055, 1.0))
+            m.aabb(v3(x - 0.304, yy - 0.010, z + 0.03), v3(x - 0.299, yy - 0.004, z + 1.23), ALL)
+            m.set(mat4b(M_CHROME, 1, 0, 0), rgba(0.80, 0.80, 0.82, 1.0))
+            m.aabb(v3(x - 0.330, yy + 0.085, z + 0.18), v3(x - 0.310, yy + 0.103, z + 1.08), ALL)
+        }
+        m.tex(L_METAL, 12, rgba(0.35, 0.36, 0.38, 1.0))
+        if !tall { m.aabb(v3(x - 0.33, 0.98, z - 0.02), v3(x + 0.31, 1.02, z + 1.28), ALL) }
+    }
+    // Stacked slicks in the corner.
+    m.set(mat4b(M_RUBBER, 0, 0, 0), 0xffffffff)
+    for s in 0..3 {
+        for q in 0..4 {
+            let p = v3(x1 - 1.0 - s.to_f32() * 0.12, 0.02 + q.to_f32() * 0.285, z0 + 1.0 + s.to_f32() * 0.86)
+            m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.115, 0.115, 0.12, 1.0))
+            m.tube(p, p.add(v3(0.0, 0.05, 0.0)), 0.31, 0.345, 26, false)
+            m.tube(p.add(v3(0.0, 0.05, 0.0)), p.add(v3(0.0, 0.22, 0.0)), 0.345, 0.345, 26, false)
+            m.tube(p.add(v3(0.0, 0.22, 0.0)), p.add(v3(0.0, 0.27, 0.0)), 0.345, 0.31, 26, true)
+        }
+    }
+    Range { first, count: m.mark() - first }
+}
+
+/// Indoor light: one broad source overhead, everything else arrives as reflections.
+pub fn sky_indoor() -> Sky {
+    let s = sky_at(22.0, 0.0, 0.0, 0.0)
+    s.key = v3(-0.16, 0.97, 0.10).norm()
+    s.keyc = v3(1.0, 0.985, 0.96).scale(2.3)
+    s.zen = v3(0.004, 0.004, 0.005)
+    s.hor = v3(0.006, 0.006, 0.007)
+    s.exp = 1.25
+    s.fog = 0.0004
+    s.lamp = 0.0
+    s.night = 1.0
+    s
+}

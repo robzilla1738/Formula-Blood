@@ -25,7 +25,7 @@ pub fn event_of(k: u32) -> Event {
         2 => Event { name: "GOLDEN HOUR", kind: EV_RACE, track: 3, laps: 2, hour: 6.62, cloud: 0.30, wet: 0.45, rain: 0.0, pace: 0.90, reward: 18000, traffic: 6, goal: 0.0 }
         3 => Event { name: "HEAT", kind: EV_CHASE, track: 2, laps: 2, hour: 22.5, cloud: 0.5, wet: 0.9, rain: 0.5, pace: 0.97, reward: 26000, traffic: 6, goal: 0.0 }
         4 => Event { name: "NEON TANGLE", kind: EV_RACE, track: 1, laps: 2, hour: 23.0, cloud: 0.9, wet: 1.0, rain: 1.0, pace: 0.93, reward: 30000, traffic: 0, goal: 0.0 }
-        5 => Event { name: "CLEAN AIR", kind: EV_TIME, track: 0, laps: 2, hour: 14.0, cloud: 0.2, wet: 0.0, rain: 0.0, pace: 0.0, reward: 34000, traffic: 5, goal: 142.0 }
+        5 => Event { name: "CLEAN AIR", kind: EV_TIME, track: 0, laps: 2, hour: 16.3, cloud: 0.25, wet: 0.0, rain: 0.0, pace: 0.0, reward: 34000, traffic: 5, goal: 142.0 }
         6 => Event { name: "NO WITNESSES", kind: EV_CHASE, track: 4, laps: 2, hour: 20.0, cloud: 0.8, wet: 1.0, rain: 1.0, pace: 1.06, reward: 52000, traffic: 8, goal: 0.0 }
         _ => Event { name: "MIDNIGHT EXPRESS", kind: EV_RACE, track: 4, laps: 3, hour: 0.5, cloud: 0.1, wet: 0.6, rain: 0.0, pace: 0.99, reward: 90000, traffic: 9, goal: 0.0 }
     }
@@ -266,7 +266,7 @@ fn Game.show_car(mut g: Game) {
     g.cars.push(c)
     g.racers = 1
     let e = event_of(g.ev)
-    g.sky = sky_at(19.25, 0.30, 0.95, 0.0)
+    g.sky = sky_indoor()
     let _ = e
 }
 
@@ -906,6 +906,7 @@ fn Game.puff_step(mut g: Game, dt: f32) {
 
 pub fn Game.camera(mut g: Game, dt: f32) {
     if g.free { return }
+    g.r.indoor = false
     let up = v3(0.0, 1.0, 0.0)
     if g.mode == MODE_GARAGE {
         let a = -1.62 + sinf(g.t * 0.10) * 0.30
@@ -915,11 +916,12 @@ pub fn Game.camera(mut g: Game, dt: f32) {
         let at = SPOT.add(v3(0.0, 0.62, 0.0))
         let p = at.add(v3(sinf(a) * d, 0.52 + 0.16 * sinf(g.t * 0.13), cosf(a) * d))
         // Leave room for the event card beside the car.
-        let look = at.add(v3(0.0, if wide { 0.06f32 } else { -1.15f32 }, 0.0)).sub(p).norm()
+        let look = at.add(v3(0.0, if wide { -0.30f32 } else { -1.45f32 }, 0.0)).sub(p).norm()
         let side = look.cross(up).norm()
-        g.cam = Cam { p, f: look.mad(side, if wide { 0.23f32 } else { 0.0f32 }).norm(), up, fov: 0.72 }
+        g.cam = Cam { p, f: look.mad(side, if wide { 0.20f32 } else { 0.0f32 }).norm(), up, fov: 0.72 }
+        g.r.indoor = true
         g.focus = SPOT
-        g.look = Look { speed: 0.0, fade: sat(1.0 - g.clock * 1.6) }
+        g.look = Look { speed: 0.0, fade: sat(1.0 - g.clock * 1.6), focus: fmax(d - 0.9, 1.0), lens: 3.0 }
         return
     }
     let c = g.cars[0]
@@ -934,13 +936,17 @@ pub fn Game.camera(mut g: Game, dt: f32) {
         let k = if cut { u * 2.0 } else { u * 2.0 - 1.0 }
         let l = c.left()
         let p = if cut {
-            c.p.mad(f, 26.0 - k * 9.0).mad(l, 7.0 - k * 3.0).add(v3(0.0, 1.1 + k * 0.7, 0.0))
+            c.p.mad(f, 29.0 - k * 8.0).mad(l, 9.2 - k * 1.2).add(v3(0.0, 3.3 - k * 0.9, 0.0))
         } else {
             c.p.mad(f, 4.6 - k * 2.0).mad(l, -3.4).add(v3(0.0, 0.55 + k * 0.25, 0.0))
         }
-        let at = if cut { c.p.mad(f, 8.0).add(v3(0.0, 1.0, 0.0)) } else { c.p.mad(f, 0.8).add(v3(0.0, 0.6, 0.0)) }
+        let at = if cut { c.p.mad(f, 9.0).mad(l, 1.0).add(v3(0.0, 0.5, 0.0)) } else { c.p.mad(f, 0.8).add(v3(0.0, 0.6, 0.0)) }
         g.cam = Cam { p, f: at.sub(p).norm(), up, fov: if cut { 0.80 } else { 0.70 } }
         g.look.fade = sat(1.0 - g.clock * 2.0) + sat((g.clock - 3.9) * 3.0)
+        if !cut {
+            g.look.focus = 3.2
+            g.look.lens = 2.6
+        }
         g.cam_yaw = c.yaw
         return
     }
@@ -948,6 +954,8 @@ pub fn Game.camera(mut g: Game, dt: f32) {
         let a = g.clock * 0.35 + c.yaw + 2.4
         let p = c.p.add(v3(sinf(a) * 6.2, 1.5, cosf(a) * 6.2))
         g.cam = Cam { p, f: c.p.add(v3(0.0, 0.7, 0.0)).sub(p).norm(), up, fov: 0.9 }
+        g.look.focus = 5.6
+        g.look.lens = 2.8
         g.look.grey = if g.success { 0.0 } else { sat(g.clock) * 0.75 }
         return
     }
@@ -962,8 +970,10 @@ pub fn Game.camera(mut g: Game, dt: f32) {
     if g.view == 0 || g.pad.look_back {
         let a = g.cam_yaw + (if g.pad.look_back { PI } else { 0.0f32 })
         let back = v3(sinf(a), 0.0, cosf(a))
-        let d = 4.75 + s.len * 0.3 + smooth(0.0, 60.0, speed) * 0.9 - clampf(c.ax * 0.018, -0.35, 0.3)
-        let p = c.p.mad(back, -d).add(v3(0.0, 1.62 + 0.1 * smooth(0.0, 60.0, speed), 0.0))
+        // A tall screen sees a narrow slice of road, so the camera stands further back.
+        let tall = g.r.h > g.r.w
+        let d = (if tall { 3.0f32 } else { 0.0f32 }) + 4.75 + s.len * 0.3 + smooth(0.0, 60.0, speed) * 0.9 - clampf(c.ax * 0.018, -0.35, 0.3)
+        let p = c.p.mad(back, -d).add(v3(0.0, (if tall { 2.15f32 } else { 1.62f32 }) + 0.1 * smooth(0.0, 60.0, speed), 0.0))
         let at = c.p.mad(back, 3.2).add(v3(0.0, 0.92, 0.0))
         let look = at.sub(p).norm()
         let side = look.cross(up).norm()
@@ -990,7 +1000,7 @@ pub fn Game.stage_scene(mut g: Game) {
     let eye = g.cam.p
     for i in 0..g.cars.len() {
         let c = g.cars[i]
-        let flags: u32 = if dark || g.sky.rain > 0.2 { 1 } else { 0 }
+        let flags: u32 = if dark || g.sky.rain > 0.2 || g.mode == MODE_GARAGE { 1 } else { 0 }
         if c.brake > 0.1 && c.v.dot(c.fwd()) > 0.5 || c.hand > 0.3 || g.mode == MODE_INTRO || g.mode == MODE_COUNT { flags = flags | 2 }
         if c.v.dot(c.fwd()) < -0.4 { flags = flags | 4 }
         if c.role == R_COP { flags = flags | 32 }
@@ -1026,10 +1036,17 @@ pub fn Game.stage_scene(mut g: Game) {
     }
     if me.boost && me.nos > 0.0 && g.mode == MODE_RACE { g.r.dyns.push(Dyn { p: me.p.mad(me.fwd(), -3.0).add(v3(0.0, 0.5, 0.0)), r: 12.0, d: v3(0.0, 1.0, 0.0), cone: -2.0, c: v3(0.25, 0.6, 1.0).scale(16.0) }) }
     if g.mode == MODE_GARAGE {
-        // Studio-style accents around the parked car.
-        g.r.dyns.push(Dyn { p: SPOT.add(v3(-5.5, 3.8, -3.0)), r: 16.0, d: v3(0.0, 1.0, 0.0), cone: -3.0, c: v3(1.0, 0.86, 0.70).scale(46.0) })
-        g.r.dyns.push(Dyn { p: SPOT.add(v3(4.5, 1.7, 4.5)), r: 14.0, d: v3(0.0, 1.0, 0.0), cone: -3.0, c: v3(1.0, 0.10, 0.06).scale(34.0) })
-        g.r.dyns.push(Dyn { p: SPOT.add(v3(1.5, 2.2, -6.0)), r: 14.0, d: v3(0.0, 1.0, 0.0), cone: -3.0, c: v3(0.20, 0.45, 1.0).scale(40.0) })
+        // Neighbours from the collection, resting in the dark at the back.
+        for q in 0u32..2 {
+            let k = (g.car + 1 + q * 3) % N_SHOP
+            let model = shop_model(k)
+            let p = SPOT.add(if q == 0 { v3(5.6, 0.0, -4.7) } else { v3(4.9, 0.0, 6.2) })
+            g.r.cars.push(CarDraw { m: M4.yaw(p, if q == 0 { -1.95 } else { -1.05 }), model, color: paint_of((k * 3 + 1) % N_PAINT), dents: 0, flags: 0, livery: 0, seed: 0.31 + q.to_f32() * 0.2, steer: 0.0, spin: 0.4, sus: [0.0; 4] })
+        }
+        g.r.dyns.push(Dyn { p: SPOT.add(v3(-3.6, 3.9, -5.2)), r: 15.0, d: v3(0.0, 1.0, 0.0), cone: -3.0, c: v3(1.0, 0.90, 0.78).scale(22.0) })
+        g.r.dyns.push(Dyn { p: SPOT.add(v3(-4.0, 3.9, 5.6)), r: 15.0, d: v3(0.0, 1.0, 0.0), cone: -3.0, c: v3(0.72, 0.86, 1.0).scale(20.0) })
+        g.r.dyns.push(Dyn { p: SPOT.add(v3(9.0, 0.5, -3.0)), r: 9.0, d: v3(0.0, 1.0, 0.0), cone: -3.0, c: v3(1.0, 0.14, 0.05).scale(11.0) })
+        g.r.dyns.push(Dyn { p: SPOT.add(v3(9.0, 0.5, 3.5)), r: 9.0, d: v3(0.0, 1.0, 0.0), cone: -3.0, c: v3(1.0, 0.14, 0.05).scale(11.0) })
     }
 }
 
@@ -1039,9 +1056,11 @@ fn inside_box(p: Pad, x: f32, y: f32, w: f32, h: f32) -> bool { p.tx >= x && p.t
 
 /// Layout shared by drawing and hit tests: x, y, w, h of the event card.
 pub fn card(w: f32, h: f32, u: f32) -> (f32, f32, f32, f32) {
-    if w > h { (w - 390.0 * u, h * 0.5 - 175.0 * u, 350.0 * u, 350.0 * u) } else { (w * 0.5 - 285.0 * u, h - 360.0 * u, 570.0 * u, 320.0 * u) }
+    if w > h { (w - 392.0 * u, h * 0.5 - 200.0 * u, 344.0 * u, 430.0 * u) } else { (36.0 * u, h - 404.0 * u, w - 72.0 * u, 368.0 * u) }
 }
-pub fn car_row(w: f32, h: f32, u: f32) -> (f32, f32) { if w > h { (330.0 * u, h - 150.0 * u) } else { (w * 0.5, h - 560.0 * u) } }
+/// Top left corner of the car's title block.
+pub fn car_block(w: f32, h: f32, u: f32) -> (f32, f32) { if w > h { (48.0 * u, h - 268.0 * u) } else { (36.0 * u, h - 684.0 * u) } }
+const SWATCH: f32 = 42.0
 
 fn Game.garage(mut g: Game) {
     let w = g.r.w.to_f32()
@@ -1051,9 +1070,9 @@ fn Game.garage(mut g: Game) {
     let step: i32 = 0
     if p.left { step = -1 }
     if p.right { step = 1 }
-    let row = car_row(w, h, u)
-    if inside_box(p, row.0 - 300.0 * u, row.1 - 40.0 * u, 70.0 * u, 90.0 * u) { step = -1 }
-    if inside_box(p, row.0 + 230.0 * u, row.1 - 40.0 * u, 70.0 * u, 90.0 * u) { step = 1 }
+    let row = car_block(w, h, u)
+    if inside_box(p, row.0 - 8.0 * u, row.1 - 8.0 * u, 58.0 * u, 62.0 * u) { step = -1 }
+    if inside_box(p, row.0 + 50.0 * u, row.1 - 8.0 * u, 60.0 * u, 62.0 * u) { step = 1 }
     if step != 0 {
         g.car = ((g.car + N_SHOP).to_i32() + step).to_u32() % N_SHOP
         g.show_car()
@@ -1061,8 +1080,8 @@ fn Game.garage(mut g: Game) {
     }
     let paint = p.paint
     for k in 0..N_PAINT {
-        let x = row.0 + (k.to_f32() - 4.5) * 40.0 * u
-        if inside_box(p, x - 20.0 * u, row.1 + 68.0 * u, 40.0 * u, 46.0 * u) {
+        let x = row.0 + k.to_f32() * SWATCH * u
+        if inside_box(p, x - 3.0 * u, row.1 + 208.0 * u, SWATCH * u, 50.0 * u) {
             g.paint = k
             g.cue(CL_MOVE, 1, 0.6, 0.0)
             g.show_car()
@@ -1076,8 +1095,8 @@ fn Game.garage(mut g: Game) {
     }
     let c = card(w, h, u)
     let ev: i32 = 0
-    if p.up || inside_box(p, c.0 + c.2 - 130.0 * u, c.1, 65.0 * u, 60.0 * u) { ev = -1 }
-    if p.down || inside_box(p, c.0 + c.2 - 65.0 * u, c.1, 65.0 * u, 60.0 * u) { ev = 1 }
+    if p.up || inside_box(p, c.0 + c.2 - 116.0 * u, c.1, 58.0 * u, 58.0 * u) { ev = -1 }
+    if p.down || inside_box(p, c.0 + c.2 - 58.0 * u, c.1, 58.0 * u, 58.0 * u) { ev = 1 }
     if ev != 0 {
         g.ev = ((g.ev + N_EVENTS).to_i32() + ev).to_u32() % N_EVENTS
         g.cue(CL_MOVE, 1, 0.8, 0.0)
@@ -1115,67 +1134,137 @@ pub fn Game.interface(mut g: Game) {
     }
 }
 
+/// A square stepper with a chevron.
+fn stepper(mut q: Vec<f32>, x: f32, y: f32, u: f32, dir: f32) {
+    panel(mut q, x, y, 44.0 * u, 44.0 * u, INK, 0.62, 3.0 * u, 0.0)
+    frame(mut q, x, y, 44.0 * u, 44.0 * u, WHITE, 0.26, 3.0 * u, 0.0, 1.4 * u)
+    chevron(mut q, x + 22.0 * u, y + 22.0 * u, 8.0 * u, 3.0 * u, dir)
+}
+fn chevron(mut q: Vec<f32>, x: f32, y: f32, r: f32, t: f32, dir: f32) {
+    line(mut q, x - dir * r * 0.5, y - r, x + dir * r * 0.5, y, t, WHITE, 0.95)
+    line(mut q, x - dir * r * 0.5, y + r, x + dir * r * 0.5, y, t, WHITE, 0.95)
+}
+/// Sets a line at `size`, or smaller if it would run past `room`.
+fn fitted(mut q: Vec<f32>, s: str, x: f32, y: f32, size: f32, room: f32, c: V3, a: f32, shear: f32) {
+    let k = fmin(1.0, room / wide_of(s, size, 1.0))
+    write(mut q, s, x, y + size * (1.0 - k), size * k, c, a, 0.0, 1.0, shear)
+}
+fn tenths(v: f32) -> str {
+    let n = (v * 10.0 + 0.5).to_u32()
+    joined(joined(number(n / 10), "."), number(n % 10))
+}
+
 fn Game.draw_garage(mut g: Game, w: f32, h: f32, u: f32) {
     let wide = w > h
-    fade(mut g.r.hud, 0.0, h - 330.0 * u, w, 330.0 * u, INK, 0.0, 0.82, false)
-    fade(mut g.r.hud, 0.0, 0.0, w, 150.0 * u, INK, 0.72, 0.0, false)
-    write(mut g.r.hud, "VERMILION", 40.0 * u, 36.0 * u, 40.0 * u, WHITE, 1.0, 0.0, 1.0, 0.22)
-    panel(mut g.r.hud, 40.0 * u, 90.0 * u, 120.0 * u, 5.0 * u, RED, 1.0, 0.0, 0.22)
-    write(mut g.r.hud, cash(g.money), w - 40.0 * u, 40.0 * u, 26.0 * u, WHITE, 1.0, 1.0, 0.6, 0.0)
+    let row = car_block(w, h, u)
+    fade(mut g.r.hud, 0.0, row.1 - 60.0 * u, w, h - row.1 + 60.0 * u, INK, 0.0, 0.88, false)
+    fade(mut g.r.hud, 0.0, 0.0, w, 130.0 * u, INK, 0.70, 0.0, false)
+    let mx = row.0
+    // On a wide screen the neon on the wall is the title.
+    if !wide {
+        write(mut g.r.hud, "VERMILION", mx, 36.0 * u, 26.0 * u, WHITE, 1.0, 0.0, 1.0, 0.20)
+        panel(mut g.r.hud, mx - 2.0 * u, 71.0 * u, 34.0 * u, 4.0 * u, RED, 1.0, 0.0, 0.20)
+    }
+    write(mut g.r.hud, cash(g.money), w - mx, 38.0 * u, 22.0 * u, WHITE, 1.0, 1.0, 1.0, 0.0)
+    write(mut g.r.hud, "BALANCE", w - mx, 68.0 * u, 8.5 * u, DIM, 1.0, 1.0, 0.0, 0.0)
 
-    let row = car_row(w, h, u)
     let m = shop_model(g.car)
     let s = spec_of(m)
     let have = (g.owned >> g.car) & 1 == 1
-    write(mut g.r.hud, shop_name(g.car), row.0, row.1 - 22.0 * u, 34.0 * u, WHITE, 1.0, 0.5, 1.0, 0.22)
-    write(mut g.r.hud, shop_kind(g.car), row.0, row.1 - 48.0 * u, 11.0 * u, RED, 1.0, 0.5, 0.7, 0.0)
-    write(mut g.r.hud, "<", row.0 - 262.0 * u, row.1 - 20.0 * u, 30.0 * u, WHITE, 0.9, 0.5, 1.0, 0.0)
-    write(mut g.r.hud, ">", row.0 + 262.0 * u, row.1 - 20.0 * u, 30.0 * u, WHITE, 0.9, 0.5, 1.0, 0.0)
+    let (x, y) = row
+    stepper(mut g.r.hud, x, y, u, -1.0)
+    stepper(mut g.r.hud, x + 52.0 * u, y, u, 1.0)
+    write(mut g.r.hud, joined(joined(number(g.car + 1), " / "), number(N_SHOP)), x + 112.0 * u, y + 8.0 * u, 10.0 * u, WHITE, 0.9, 0.0, 0.0, 0.0)
+    write(mut g.r.hud, if have { "IN YOUR GARAGE" } else { cash(shop_price(g.car)) }, x + 112.0 * u, y + 25.0 * u, 10.0 * u, if have { DIM } else { WHITE }, 1.0, 0.0, 0.0, 0.0)
+    panel(mut g.r.hud, x, y + 54.0 * u, wide_of(shop_kind(g.car), 9.5 * u, 1.0) + 16.0 * u, 20.0 * u, RED, 1.0, 0.0, 0.0)
+    write(mut g.r.hud, shop_kind(g.car), x + 8.0 * u, y + 59.5 * u, 9.5 * u, WHITE, 1.0, 0.0, 1.0, 0.0)
+    write(mut g.r.hud, shop_name(g.car), x - 2.0 * u, y + 82.0 * u, 48.0 * u, WHITE, 1.0, 0.0, 1.0, 0.20)
     for k in 0..3 {
-        let v = match k { 0 => s.top / 102.0, 1 => s.power / s.mass / 530.0, _ => s.grip / 1.48 }
-        let name = match k { 0 => "TOP SPEED", 1 => "POWER", _ => "GRIP" }
-        let x = row.0 + (k.to_f32() - 1.0) * 150.0 * u - 62.0 * u
-        write(mut g.r.hud, name, x, row.1 + 26.0 * u, (if g.touch { 12.5f32 } else { 9.5f32 }) * u, DIM, 1.0, 0.0, 0.3, 0.0)
-        panel(mut g.r.hud, x, row.1 + 46.0 * u, 124.0 * u, 5.0 * u, WHITE, 0.20, 0.0, 0.0)
-        panel(mut g.r.hud, x, row.1 + 46.0 * u, 124.0 * u * sat(v), 5.0 * u, RED, 1.0, 0.0, 0.0)
+        let part = match k { 0 => s.top / 102.0, 1 => s.power / s.mass / 530.0, _ => s.grip / 1.48 }
+        let label = match k { 0 => "KM/H", 1 => "HP", _ => "G GRIP" }
+        let value = match k { 0 => number((s.top * 3.6).to_u32()), 1 => number((s.power / 745.7).to_u32()), _ => tenths(s.grip) }
+        let cx = x + k.to_f32() * 148.0 * u
+        write(mut g.r.hud, value, cx, y + 150.0 * u, 20.0 * u, WHITE, 1.0, 0.0, 1.0, 0.0)
+        write(mut g.r.hud, label, cx + wide_of(value, 20.0 * u, 1.0) + 8.0 * u, y + 160.5 * u, 9.5 * u, DIM, 1.0, 0.0, 0.0, 0.0)
+        cellbar(mut g.r.hud, cx, y + 180.0 * u, 128.0 * u, 7.0 * u, 12, sat(part), RED, 1.0)
     }
     for k in 0..N_PAINT {
-        let x = row.0 + (k.to_f32() - 4.5) * 40.0 * u
+        let px = x + k.to_f32() * SWATCH * u
         let c = paint_of(k)
         let col = v3((c & 255).to_f32() / 255.0, ((c >> 8) & 255).to_f32() / 255.0, ((c >> 16) & 255).to_f32() / 255.0)
-        panel(mut g.r.hud, x - 13.0 * u, row.1 + 78.0 * u, 26.0 * u, 26.0 * u, col, 1.0, 13.0 * u, 0.0)
-        if k == g.paint { frame(mut g.r.hud, x - 17.0 * u, row.1 + 74.0 * u, 34.0 * u, 34.0 * u, WHITE, 1.0, 17.0 * u, 0.0, 2.0 * u) }
+        let on = k == g.paint
+        panel(mut g.r.hud, px, y + (if on { 212.0f32 } else { 216.0f32 }) * u, 33.0 * u, (if on { 24.0f32 } else { 16.0f32 }) * u, col, 1.0, 0.0, 0.20)
+        frame(mut g.r.hud, px, y + (if on { 212.0f32 } else { 216.0f32 }) * u, 33.0 * u, (if on { 24.0f32 } else { 16.0f32 }) * u, WHITE, if on { 1.0 } else { 0.18 }, 0.0, 0.20, (if on { 2.0f32 } else { 1.0f32 }) * u)
     }
 
     let c = card(w, h, u)
     let e = event_of(g.ev)
-    panel(mut g.r.hud, c.0, c.1, c.2, c.3, INK, 0.80, 0.0, 0.0)
-    panel(mut g.r.hud, c.0, c.1, 5.0 * u, c.3, RED, 1.0, 0.0, 0.0)
-    let x = c.0 + 28.0 * u
-    write(mut g.r.hud, kind_name(e.kind), x, c.1 + 24.0 * u, 11.0 * u, RED, 1.0, 0.0, 0.7, 0.0)
-    write(mut g.r.hud, "<", c.0 + c.2 - 97.0 * u, c.1 + 20.0 * u, 20.0 * u, WHITE, 0.9, 0.5, 0.8, 0.0)
-    write(mut g.r.hud, ">", c.0 + c.2 - 32.0 * u, c.1 + 20.0 * u, 20.0 * u, WHITE, 0.9, 0.5, 0.8, 0.0)
-    write(mut g.r.hud, e.name, x, c.1 + 62.0 * u, 23.0 * u, WHITE, 1.0, 0.0, 1.0, 0.0)
-    if (g.won >> g.ev) & 1 == 1 { write(mut g.r.hud, "WON", c.0 + c.2 - 24.0 * u, c.1 + 104.0 * u, 11.0 * u, v3(0.95, 0.75, 0.25), 1.0, 1.0, 0.8, 0.0) }
-    write(mut g.r.hud, track_name(e.track), x, c.1 + 104.0 * u, 11.0 * u, DIM, 1.0, 0.0, 0.4, 0.0)
-    let goal = match e.kind { 0 => "FINISH FIRST", 1 => "SCORE 15,000", 2 => "DO NOT GET CAUGHT", _ => "BEAT 2:22" }
-    write(mut g.r.hud, goal, x, c.1 + 136.0 * u, 14.0 * u, WHITE, 1.0, 0.0, 0.4, 0.0)
-    let laps = joined(number(e.laps.to_u32()), " LAPS")
-    write(mut g.r.hud, laps, x, c.1 + 170.0 * u, 14.0 * u, WHITE, 1.0, 0.0, 0.4, 0.0)
-    let sky = if e.rain > 0.6 { "HEAVY RAIN" } else if e.rain > 0.0 { "RAIN" } else if e.wet > 0.3 { "WET ROADS" } else { "DRY" }
-    write(mut g.r.hud, sky, x, c.1 + 204.0 * u, 14.0 * u, WHITE, 1.0, 0.0, 0.4, 0.0)
-    write(mut g.r.hud, cash(e.reward), c.0 + c.2 - 24.0 * u, c.1 + 200.0 * u, 20.0 * u, WHITE, 1.0, 1.0, 0.8, 0.0)
-    let by = c.1 + c.3 - 74.0 * u
-    let pulse = 0.88 + 0.12 * sinf(g.t * 4.0)
-    panel(mut g.r.hud, c.0, by, c.2, 74.0 * u, if have || g.money >= shop_price(g.car) { RED.scale(pulse) } else { v3(0.22, 0.23, 0.25) }, 1.0, 0.0, 0.0)
+    let ix = c.0 + 24.0 * u
+    let iw = c.2 - 48.0 * u
+    panel(mut g.r.hud, c.0, c.1, c.2, c.3, INK, 0.84, 0.0, 0.0)
+    panel(mut g.r.hud, c.0, c.1, c.2, 3.0 * u, RED, 1.0, 0.0, 0.0)
+    write(mut g.r.hud, joined(joined(joined(number(g.ev + 1), "/"), number(N_EVENTS)), "  "), ix, c.1 + 23.0 * u, 11.0 * u, DIM, 1.0, 0.0, 0.0, 0.0)
+    write(mut g.r.hud, kind_name(e.kind), ix + 42.0 * u, c.1 + 23.0 * u, 11.0 * u, RED, 1.0, 0.0, 1.0, 0.0)
+    chevron(mut g.r.hud, c.0 + c.2 - 82.0 * u, c.1 + 28.0 * u, 7.0 * u, 3.0 * u, -1.0)
+    chevron(mut g.r.hud, c.0 + c.2 - 32.0 * u, c.1 + 28.0 * u, 7.0 * u, 3.0 * u, 1.0)
+    fitted(mut g.r.hud, e.name, ix - 1.0 * u, c.1 + 52.0 * u, 28.0 * u, iw, WHITE, 1.0, 0.0)
+    write(mut g.r.hud, track_name(e.track), ix, c.1 + 92.0 * u, 11.0 * u, DIM, 1.0, 0.0, 0.0, 0.0)
+    if (g.won >> g.ev) & 1 == 1 { write(mut g.r.hud, "WON", c.0 + c.2 - 24.0 * u, c.1 + 92.0 * u, 11.0 * u, v3(0.95, 0.75, 0.25), 1.0, 1.0, 1.0, 0.0) }
+    let by = c.1 + c.3 - 68.0 * u
+    // The circuit itself.
+    if wide { plan(mut g.r.hud, e.track, ix, c.1 + 118.0 * u, iw, 122.0 * u, u) } else { plan(mut g.r.hud, e.track, ix + iw * 0.52, c.1 + 112.0 * u, iw * 0.48, 168.0 * u, u) }
+    let fw = if wide { iw } else { iw * 0.44 }
+    let fy = c.1 + (if wide { 262.0f32 } else { 130.0f32 }) * u
+    let fs = (if wide { 23.0f32 } else { 32.0f32 }) * u
+    for k in 0..4 {
+        let label = match k { 0 => "GOAL", 1 => "LAPS", 2 => "ROAD", _ => "PRIZE" }
+        let value = match k {
+            0 => match e.kind { 0 => "FINISH FIRST", 1 => "15,000 POINTS", 2 => "ESCAPE", _ => "BEAT 2:22" }
+            1 => number(e.laps.to_u32())
+            2 => if e.rain > 0.6 { "HEAVY RAIN" } else if e.rain > 0.0 { "RAIN" } else if e.wet > 0.3 { "WET" } else { "DRY" }
+            _ => cash(e.reward)
+        }
+        let yy = fy + k.to_f32() * fs
+        write(mut g.r.hud, label, ix, yy, 10.0 * u, DIM, 1.0, 0.0, 0.0, 0.0)
+        write(mut g.r.hud, value, ix + fw, yy - (if k == 3 { 1.5f32 } else { 0.5f32 }) * u, (if k == 3 { 13.0f32 } else { 11.0f32 }) * u, WHITE, 1.0, 1.0, 1.0, 0.0)
+    }
+    let pulse = 0.90 + 0.10 * sinf(g.t * 4.0)
+    let can = have || g.money >= shop_price(g.car)
+    panel(mut g.r.hud, c.0, by, c.2, 68.0 * u, if can { RED.scale(pulse) } else { v3(0.16, 0.165, 0.18) }, 1.0, 0.0, 0.0)
     if have {
-        write(mut g.r.hud, "RACE", c.0 + c.2 * 0.5, by + 25.0 * u, 25.0 * u, WHITE, 1.0, 0.5, 1.0, 0.22)
+        write(mut g.r.hud, "RACE", ix, by + 23.0 * u, 22.0 * u, WHITE, 1.0, 0.0, 1.0, 0.20)
+        for q in 0..3 { chevron(mut g.r.hud, c.0 + c.2 - (62.0 - q.to_f32() * 14.0) * u, by + 34.0 * u, 9.0 * u, 4.0 * u, 1.0) }
     } else {
-        write(mut g.r.hud, joined("BUY  ", cash(shop_price(g.car))), c.0 + c.2 * 0.5, by + 26.0 * u, 21.0 * u, WHITE, 1.0, 0.5, 1.0, 0.0)
+        write(mut g.r.hud, "BUY", ix, by + 24.0 * u, 20.0 * u, WHITE, if can { 1.0 } else { 0.6 }, 0.0, 1.0, 0.20)
+        write(mut g.r.hud, cash(shop_price(g.car)), c.0 + c.2 - 24.0 * u, by + 24.0 * u, 20.0 * u, WHITE, if can { 1.0 } else { 0.6 }, 1.0, 1.0, 0.0)
     }
     if !g.touch && wide {
-        write(mut g.r.hud, "LEFT/RIGHT CAR   UP/DOWN EVENT   P PAINT   ENTER RACE", w * 0.5, h - 24.0 * u, 9.0 * u, DIM, 0.9, 0.5, 0.2, 0.0)
+        write(mut g.r.hud, "LEFT RIGHT  CAR     UP DOWN  EVENT     P  PAINT     ENTER  RACE", w - mx, h - 26.0 * u, 8.0 * u, DIM, 0.9, 1.0, 0.0, 0.0)
     }
+}
+
+/// The circuit drawn to fit a box, with its start marked.
+fn plan(mut q: Vec<f32>, id: u32, x: f32, y: f32, w: f32, h: f32, u: f32) {
+    let pts = outline(id)
+    let lo = pts[0]
+    let hi = pts[0]
+    for p in pts {
+        lo = v3(fmin(lo.x, p.x), 0.0, fmin(lo.z, p.z))
+        hi = v3(fmax(hi.x, p.x), 0.0, fmax(hi.z, p.z))
+    }
+    let k = fmin(w / (hi.x - lo.x), h / (hi.z - lo.z)) * 0.94
+    let ox = x + w * 0.5 - (lo.x + hi.x) * 0.5 * k
+    let oy = y + h * 0.5 - (lo.z + hi.z) * 0.5 * k
+    let n = pts.len()
+    for pass in 0..2 {
+        for i in 0..n {
+            let a = pts[i]
+            let b = pts[(i + 1) % n]
+            line(mut q, ox + a.x * k, oy + a.z * k, ox + b.x * k, oy + b.z * k, (if pass == 0 { 8.0f32 } else { 3.0f32 }) * u, if pass == 0 { v3(0.16, 0.165, 0.18) } else { WHITE }, 1.0)
+        }
+    }
+    let s = pts[0]
+    panel(mut q, ox + s.x * k - 6.0 * u, oy + s.z * k - 6.0 * u, 12.0 * u, 12.0 * u, RED, 1.0, 6.0 * u, 0.0)
 }
 
 fn Game.draw_race(mut g: Game, w: f32, h: f32, u: f32) {
@@ -1188,34 +1277,36 @@ fn Game.draw_race(mut g: Game, w: f32, h: f32, u: f32) {
         write(mut g.r.hud, joined(track_name(e.track), if e.kind == EV_CHASE { "   PURSUIT" } else if e.kind == EV_DRIFT { "   DRIFT" } else { "" }), 50.0 * u, h - 56.0 * u, 15.0 * u, RED, sat(g.clock * 2.0 - 0.5), 0.0, 0.7, 0.0)
         return
     }
-    // Speedometer.
-    let r = 96.0 * u
+    // Speed, revs and nitrous, set as one slanted block.
     let tall = g.touch && h > w
-    let cx = if tall { 130.0 * u } else if g.touch { w * 0.5 } else { w - 142.0 * u }
-    let cy = h - (if tall { 290.0f32 } else if g.touch { 96.0f32 } else { 138.0f32 }) * u
-    if g.touch { r = 74.0 * u }
-    glow(mut g.r.hud, cx, cy, r * 1.75, INK, 0.75)
-    arc(mut g.r.hud, cx, cy, r, 0.90, -0.375, 0.25, WHITE, 0.16)
+    let k = u * (if g.touch { 0.80f32 } else { 1.0f32 })
+    let right = if tall { 36.0 * u + 226.0 * k } else if g.touch { w * 0.5 + 113.0 * k } else { w - 48.0 * u }
+    let foot = h - (if tall { 236.0f32 } else if g.touch { 26.0f32 } else { 40.0f32 }) * u
+    let left = right - 226.0 * k
+    glow(mut g.r.hud, right - 110.0 * k, foot - 56.0 * k, 210.0 * k, INK, 0.62)
     let rp = sat(c.rpm)
-    arc(mut g.r.hud, cx, cy, r, 0.90, -0.375, -0.375 + 0.625 * rp, if rp > 0.9 { RED } else { WHITE }, 1.0)
-    arc(mut g.r.hud, cx, cy, r, 0.90, 0.19, 0.25, RED, 0.75)
-    for k in 0..9 {
-        let a = (-0.375 + 0.625 * k.to_f32() / 8.0) * TAU
-        line(mut g.r.hud, cx + sinf(a) * r * 0.78, cy - cosf(a) * r * 0.78, cx + sinf(a) * r * 0.86, cy - cosf(a) * r * 0.86, 2.0 * u, WHITE, 0.55)
+    let hot = rp > 0.90
+    for q in 0..26 {
+        let v = (q.to_f32() + 0.5) / 26.0
+        let on = v < rp
+        let red = v > 0.86
+        // The bar climbs as it goes, the way a needle would.
+        let bh = (9.0 + 15.0 * v * v) * k
+        panel(mut g.r.hud, left + q.to_f32() * 8.7 * k, foot - 104.0 * k - bh, 6.0 * k, bh, if red || hot && on { RED } else { WHITE }, if on { 1.0 } else if red { 0.40 } else { 0.18 }, 0.0, 0.20)
     }
-    write(mut g.r.hud, number((c.speed() * 3.6).to_u32()), cx, cy - r * 0.24, r * 0.47, WHITE, 1.0, 0.5, 1.0, 0.0)
-    write(mut g.r.hud, "KM/H", cx, cy + r * 0.36, r * 0.12, DIM, 1.0, 0.5, 0.5, 0.0)
-    write(mut g.r.hud, if c.v.dot(c.fwd()) < -0.5 { "R" } else { number(c.gear) }, cx + r * 0.62, cy + r * 0.42, r * 0.34, if c.cut > 0.0 { RED } else { WHITE }, 1.0, 0.5, 1.0, 0.0)
-    // Nitrous wraps the outside of the dial.
-    arc(mut g.r.hud, cx, cy, r * 1.14, 0.93, -0.375, 0.25, ICE, 0.16)
-    arc(mut g.r.hud, cx, cy, r * 1.14, 0.93, -0.375, -0.375 + 0.625 * c.nos, ICE, if c.boost && c.nos > 0.0 { 0.7 + 0.3 * sinf(g.t * 40.0) } else { 0.95 })
+    write(mut g.r.hud, number((c.speed() * 3.6).to_u32()), right - 44.0 * k, foot - 88.0 * k, 60.0 * k, WHITE, 1.0, 1.0, 1.0, 0.20)
+    write(mut g.r.hud, "KM/H", right + 2.0 * k, foot - 38.0 * k, 10.0 * k, DIM, 1.0, 1.0, 0.0, 0.0)
+    write(mut g.r.hud, if c.v.dot(c.fwd()) < -0.5 { "R" } else { number(c.gear) }, right, foot - 87.0 * k, 26.0 * k, if c.cut > 0.0 || hot { RED } else { WHITE }, 1.0, 1.0, 1.0, 0.20)
+    let burn = c.boost && c.nos > 0.0
+    cellbar(mut g.r.hud, left, foot - 14.0 * k, 226.0 * k, 9.0 * k, 20, c.nos, ICE, if burn { 0.7 + 0.3 * sinf(g.t * 40.0) } else { 0.95 })
 
     // Place, laps, clock.
-    fade(mut g.r.hud, 0.0, 0.0, w, 120.0 * u, INK, 0.55, 0.0, false)
+    fade(mut g.r.hud, 0.0, 0.0, w, 120.0 * u, INK, mix(0.26, 0.55, g.sky.night), 0.0, false)
     let lap = clampf(c.lap.to_f32() + 1.0, 1.0, e.laps.to_f32()).to_u32()
     if e.kind == EV_RACE {
-        write(mut g.r.hud, number(c.place), 40.0 * u, 30.0 * u, 58.0 * u, WHITE, 1.0, 0.0, 1.0, 0.18)
-        write(mut g.r.hud, joined("/", number(g.racers.to_u32())), 100.0 * u, 58.0 * u, 26.0 * u, DIM, 1.0, 0.0, 0.7, 0.18)
+        write(mut g.r.hud, number(c.place), 46.0 * u, 34.0 * u, 60.0 * u, WHITE, 1.0, 0.0, 1.0, 0.20)
+        write(mut g.r.hud, joined("/", number(g.racers.to_u32())), 100.0 * u, 34.0 * u, 24.0 * u, DIM, 1.0, 0.0, 1.0, 0.20)
+        write(mut g.r.hud, "POSITION", 100.0 * u, 84.0 * u, 9.0 * u, DIM, 1.0, 0.0, 0.0, 0.0)
     } else if e.kind == EV_DRIFT {
         write(mut g.r.hud, number(g.score.to_u32()), 40.0 * u, 34.0 * u, 42.0 * u, WHITE, 1.0, 0.0, 1.0, 0.18)
         write(mut g.r.hud, joined("/ ", number(e.goal.to_u32())), 42.0 * u, 88.0 * u, 14.0 * u, DIM, 1.0, 0.0, 0.5, 0.0)

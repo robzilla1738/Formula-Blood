@@ -41,6 +41,22 @@ fn route(id: u32) -> Vec<u32> {
     }
 }
 
+/// The circuit as a plain outline, for maps and menus.
+pub fn outline(id: u32) -> Vec<V3> {
+    let out: Vec<V3> = []
+    for r in route(id) {
+        if r < E_ARC { out.push(node(r)) } else {
+            let east = r < W_ARC
+            for q in 1..24 {
+                let t = q.to_f32() / 24.0
+                let back = r == E_REV || r == W_REV
+                out.push(ring_point(east, if back { 1.0 - t } else { t }))
+            }
+        }
+    }
+    out
+}
+
 fn node(k: u32) -> V3 { v3((k % 10).to_f32() * PX, 0.0, (k / 10).to_f32() * PZ) }
 fn left_of(d: V3) -> V3 { v3(d.z, 0.0, -d.x) }
 

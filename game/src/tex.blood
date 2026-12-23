@@ -44,7 +44,7 @@ fn texel(layer: u32, u: f32, v: f32) -> Texel {
         let a = fbm(u, v, 3, 5, 21)
         let b = fbm(u, v, 40, 3, 22)
         let (d, _, id) = cells(u, v, 34, 6)
-        let pit = if h01(id) > 0.72 { 1.0 - smooth(0.06, 0.16, d) } else { 0.0 }
+        let pit = if h01(id) > 0.90 { 1.0 - smooth(0.06, 0.16, d) } else { 0.0 }
         let c = 0.56 + (a - 0.5) * 0.26 + (b - 0.5) * 0.13 - pit * 0.16
         return Texel { r: c * 1.02, g: c, b: c * 0.965, rough: 0.8 - a * 0.1, h: b * 0.35 - pit * 0.7, ao: 1.0 - pit * 0.4 }
     }
