@@ -233,6 +233,7 @@ pub fn Game.go(mut g: Game, id: u32) {
             upload_bake(mut g.r.g, g.w, b, TX_GRID, TX_GDIR)
         } else { upload_open(mut g.r.g, TX_GRID, TX_GDIR) }
         g.built = id
+        g.r.sky_left = SKY_TILES
         g.map = []
         let n = g.track.p.len()
         let step = n / 150 + 1
@@ -244,6 +245,8 @@ pub fn Game.go(mut g: Game, id: u32) {
     }
     g.track.solve_speed(rubber(if v.wet > 0.8 { C_WET } else if v.wet > 0.35 { C_INTER } else { C_MEDIUM }, v.wet))
     g.sky = sky_at(v.hour, v.cloud, v.wet, v.rain)
+    g.sky = mood(id, g.sky)
+    g.sky.exp *= grade_of(id)[2]
     g.r.set.lap = g.track.len
     g.r.set.scape = id
     g.r.set.sea = id == B_BASTION

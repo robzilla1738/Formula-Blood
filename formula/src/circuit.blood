@@ -19,11 +19,11 @@ pub struct Venue {
 
 pub fn venue(id: u32) -> Venue {
     match id {
-        0 => Venue { want: 3650.0, sx: 0.0, sy: 330.0, half: 5.6, street: true, flat: false, hour: 15.1, cloud: 0.12, wet: 0.0, rain: 0.0, laps: 5, haze: 0.8 }
-        1 => Venue { want: 5800.0, sx: 0.0, sy: 620.0, half: 6.8, street: false, flat: false, hour: 16.9, cloud: 0.22, wet: 0.0, rain: 0.0, laps: 4, haze: 1.5 }
+        0 => Venue { want: 3650.0, sx: 0.0, sy: 330.0, half: 5.6, street: true, flat: false, hour: 14.1, cloud: 0.10, wet: 0.0, rain: 0.0, laps: 5, haze: 0.8 }
+        1 => Venue { want: 5800.0, sx: 0.0, sy: 620.0, half: 6.8, street: false, flat: false, hour: 17.0, cloud: 0.20, wet: 0.0, rain: 0.0, laps: 4, haze: 1.5 }
         2 => Venue { want: 4950.0, sx: 1010.0, sy: 480.0, half: 6.6, street: true, flat: true, hour: 21.4, cloud: 0.35, wet: 0.55, rain: 0.0, laps: 4, haze: 1.0 }
         3 => Venue { want: 6900.0, sx: -148.0, sy: 640.0, half: 6.6, street: false, flat: false, hour: 9.6, cloud: 0.80, wet: 0.85, rain: 0.45, laps: 3, haze: 3.0 }
-        _ => Venue { want: 5600.0, sx: 0.0, sy: 520.0, half: 7.2, street: false, flat: false, hour: 13.4, cloud: 0.42, wet: 0.0, rain: 0.0, laps: 4, haze: 0.9 }
+        _ => Venue { want: 5600.0, sx: 0.0, sy: 520.0, half: 7.2, street: false, flat: false, hour: 17.45, cloud: 0.10, wet: 0.0, rain: 0.0, laps: 4, haze: 0.9 }
     }
 }
 pub fn track_name(id: u32) -> str {

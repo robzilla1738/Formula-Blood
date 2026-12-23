@@ -1,0 +1,266 @@
+/// Living things: trees grown limb by limb, desert scrub, boulders and standing grass.
+namespace formula
+
+pub const P_MAPLE: u32 = 16
+pub const P_BIRCH: u32 = 17
+pub const P_CYPRESS: u32 = 18
+pub const P_STONEPINE: u32 = 19
+pub const P_THORN: u32 = 20
+pub const P_CACTUS: u32 = 21
+pub const P_ROCK: u32 = 22
+pub const P_TUFT: u32 = 23
+pub const P_SCRUB: u32 = 24
+pub const P_FERN: u32 = 25
+
+// Leaf palettes, read by the leaf shader.
+pub const LF_OAK: u32 = 0
+pub const LF_AUTUMN: u32 = 1
+pub const LF_CYPRESS: u32 = 2
+pub const LF_PINE: u32 = 3
+pub const LF_THORN: u32 = 4
+pub const LF_SCRUB: u32 = 5
+pub const LF_GRASS: u32 = 6
+pub const LF_FERN: u32 = 7
+pub const LF_BIRCH: u32 = 8
+
+/// How a species builds itself.
+@derive(Copy)
+struct Habit {
+    /// Where the crown's light comes from: its middle and half-size.
+    mid: V3, half: V3,
+    leaf: u32, cards: u32, size: f32, spread: f32, lift: f32, flat: f32, seg: u32, twigs: bool,
+}
+
+/// One spray of leaves whose normal follows the crown, darker the deeper it sits.
+fn spray(mut m: Mesh, h: Habit, p: V3, s: f32, mut r: Rng) {
+    let q = v3((p.x - h.mid.x) / h.half.x, (p.y - h.mid.y) / h.half.y, (p.z - h.mid.z) / h.half.z)
+    let deep = sat(q.length())
+    let sun = 0.30 + 0.70 * deep * deep * (0.55 + 0.45 * sat(q.y * 0.6 + 0.6))
+    let n = q.norm().add(v3(r.range(-0.18, 0.18), 0.30, r.range(-0.18, 0.18))).norm()
+    let i0 = m.count()
+    m.set(mat4b(M_LEAF, 0, h.leaf, 0), rgba(r.f(), sat(0.5 + q.y * 0.5), 0.0, sun * r.range(0.92, 1.0)))
+    leaf_card(mut m, p, r.range(0.0, PI), if h.flat > 0.5 { r.range(1.0, 1.9) } else { r.range(-0.9, 0.9) }, s * r.range(0.78, 1.25))
+    let nn = pack_n(n, 0.0)
+    for v in 0..4 { m.v[((i0 + v.to_u32()) * 8 + 3).to_u64()] = nn }
+}
+
+/// Grows a limb, then its children, and dresses the last ones in leaves.
+fn limb_out(mut m: Mesh, h: Habit, from: V3, d: V3, len: f32, rad: f32, depth: u32, mut r: Rng) {
+    let p = from
+    let dir = d
+    let turns: u32 = if depth > 1 { 3 } else { 2 }
+    for k in 0u32..turns {
+        let t = (k + 1).to_f32() / turns.to_f32()
+        let next = p.mad(dir, len / turns.to_f32())
+        if h.twigs || depth > 2 {
+            m.tex(L_BARK, 14, 0xff8c9296)
+            m.tube(p, next, rad * mix(1.0, 0.62, t - 1.0 / turns.to_f32()), rad * mix(1.0, 0.62, t), if depth > 2 { h.seg } else { h.seg / 2 + 1 }, false)
+        }
+        p = next
+        dir = dir.add(v3(r.range(-0.22, 0.22), 0.10 * h.lift + r.range(-0.10, 0.12), r.range(-0.22, 0.22))).norm()
+    }
+    if depth == 0 {
+        for _ in 0..h.cards {
+            let o = v3(r.range(-1.0, 1.0), r.range(-0.8, 0.8) * (if h.flat > 0.5 { 0.35f32 } else { 1.0f32 }), r.range(-1.0, 1.0)).scale(h.spread)
+            spray(mut m, h, p.mad(d, -len * 0.25 * r.f()).add(o), h.size, mut r)
+        }
+        return
+    }
+    let kids: u32 = if depth >= 3 { 4 } else { 3 }
+    let a0 = r.range(0.0, TAU)
+    for k in 0u32..kids {
+        let a = a0 + (k.to_f32() + r.range(-0.25, 0.25)) / kids.to_f32() * TAU
+        let open = r.range(0.55, 0.95)
+        let side = v3(cosf(a), 0.0, sinf(a))
+        let e = dir.scale(1.0 - open * 0.45).mad(side, open).add(v3(0.0, h.lift * 0.35, 0.0)).norm()
+        limb_out(mut m, h, p, e, len * r.range(0.66, 0.82), rad * 0.56, depth - 1, mut r)
+    }
+}
+
+fn blade(mut m: Mesh, o: V3, a: f32, lean: f32, h: f32, w: f32, tone: f32) {
+    let d = v3(cosf(a), 0.0, sinf(a))
+    let s = v3(-sinf(a), 0.0, cosf(a)).scale(w)
+    let base = m.count()
+    for k in 0..3 {
+        let t = k.to_f32() * 0.5
+        let p = o.mad(d, lean * t * t).add(v3(0.0, h * t * (1.0 - lean * t * 0.25), 0.0))
+        let n = v3(d.x * 0.5, 0.9, d.z * 0.5).norm()
+        let g = rgba(tone, t, 0.0, mix(0.35, 1.0, t))
+        m.tint = g
+        if k < 2 {
+            let _ = m.vert(p.sub(s.scale(1.0 - t * 0.6)), n, 0.0, t)
+            let _ = m.vert(p.add(s.scale(1.0 - t * 0.6)), n, 1.0, t)
+        } else { let _ = m.vert(p, n, 0.5, t) }
+    }
+    m.tri(base, base + 1, base + 3)
+    m.tri(base, base + 3, base + 2)
+    m.tri(base + 2, base + 3, base + 4)
+}
+
+/// Builds one kind at one level of detail; false if this is not a plant.
+fn plant(mut m: Mesh, kind: u32, lod: u32) -> bool {
+    let near = lod == 0
+    let up = v3(0.0, 1.0, 0.0)
+    if kind == P_OAK || kind == P_MAPLE {
+        let r = Rng { s: if kind == P_OAK { 411 } else { 97 } }
+        let h = Habit {
+            mid: v3(0.0, 7.4, 0.0), half: v3(5.4, 4.8, 5.4), leaf: if kind == P_OAK { LF_OAK } else { LF_AUTUMN },
+            cards: match lod { 0 => 13, 1 => 5, _ => 2 }, size: match lod { 0 => 0.56, 1 => 0.88, _ => 1.35 },
+            spread: if lod == 0 { 1.05 } else { 0.95 }, lift: 0.45, flat: 0.0, seg: if near { 9 } else { 4 }, twigs: near,
+        }
+        limb_out(mut m, h, v3(0.0, -0.4, 0.0), v3(0.04, 1.0, 0.03).norm(), 3.6, 0.40, 3, mut r)
+        return true
+    }
+    if kind == P_BIRCH {
+        let r = Rng { s: 63 }
+        let h = Habit {
+            mid: v3(0.0, 8.0, 0.0), half: v3(3.0, 5.6, 3.0), leaf: LF_BIRCH,
+            cards: match lod { 0 => 9, 1 => 4, _ => 2 }, size: match lod { 0 => 0.44, 1 => 0.68, _ => 0.95 },
+            spread: 0.62, lift: -0.35, flat: 0.0, seg: if near { 7 } else { 4 }, twigs: near,
+        }
+        m.set(mat4b(M_LAND, 5, 9, 2), 0xffffffff)
+        let last = v3(0.0, -0.4, 0.0)
+        for k in 0..6 {
+            let t = (k + 1).to_f32() / 6.0
+            let p = v3(sinf(t * 3.0) * 0.25, t * 13.0, cosf(t * 2.0) * 0.2 - 0.2)
+            m.set(mat4b(M_LAND, 5, 9, 2), 0xffffffff)
+            m.tube(last, p, 0.19 - 0.024 * k.to_f32(), 0.19 - 0.024 * (k + 1).to_f32(), h.seg, false)
+            last = p
+            if k > 0 {
+                for q in 0..5 {
+                    let a = q.to_f32() * 1.257 + k.to_f32() * 0.9
+                    limb_out(mut m, h, p.add(v3(0.0, r.range(-1.0, 0.4), 0.0)), v3(cosf(a), 0.42, sinf(a)).norm(), mix(1.7, 0.8, t), 0.035, 0, mut r)
+                }
+            }
+        }
+        return true
+    }
+    if kind == P_CYPRESS || kind == P_POPLAR {
+        let cy = kind == P_CYPRESS
+        let tall: f32 = if cy { 11.0 } else { 17.0 }
+        let wide: f32 = if cy { 0.92 } else { 1.7 }
+        m.tex(L_BARK, 12, 0xff8c9296)
+        m.tube(v3(0.0, -0.4, 0.0), v3(0.0, tall * 0.9, 0.0), 0.20, 0.04, if near { 8 } else { 4 }, false)
+        let r = Rng { s: 21 }
+        let n: u32 = match lod { 0 => 460, 1 => 170, _ => 64 }
+        let s: f32 = (match lod { 0 => 0.33f32, 1 => 0.52f32, _ => 0.80f32 }) * (if cy { 1.0f32 } else { 1.45f32 })
+        for k in 0..n {
+            let t = (k.to_f32() + r.f()) / n.to_f32()
+            let girth = wide * smooth(-0.06, 0.16, t) * (1.0 - t * t * 0.92) * r.range(0.72, 1.06)
+            let a = r.range(0.0, TAU)
+            let p = v3(cosf(a) * girth, 0.55 + t * tall, sinf(a) * girth)
+            let i0 = m.count()
+            m.set(mat4b(M_LEAF, 0, if cy { LF_CYPRESS } else { LF_AUTUMN }, 0), rgba(r.f(), t, 0.0, r.range(0.55, 1.0) * mix(0.75, 1.0, t)))
+            leaf_card(mut m, p, a + PI * 0.5 + r.range(-0.7, 0.7), r.range(-0.35, 0.10), s * r.range(0.8, 1.2))
+            let nn = pack_n(v3(cosf(a), 0.35, sinf(a)).norm(), 0.0)
+            for v in 0..4 { m.v[((i0 + v.to_u32()) * 8 + 3).to_u64()] = nn }
+        }
+        return true
+    }
+    if kind == P_STONEPINE || kind == P_THORN {
+        let pine = kind == P_STONEPINE
+        let r = Rng { s: if pine { 15 } else { 36 } }
+        let hub: f32 = if pine { 6.4 } else { 1.5 }
+        let h = Habit {
+            mid: v3(0.0, hub + (if pine { 2.4f32 } else { 1.9f32 }), 0.0), half: if pine { v3(5.4, 2.0, 5.4) } else { v3(4.6, 1.5, 4.6) }, leaf: if pine { LF_PINE } else { LF_THORN },
+            cards: match lod { 0 => if pine { 13 } else { 7 }, 1 => 4, _ => 1 }, size: match lod { 0 => if pine { 0.52 } else { 0.42 }, 1 => 0.92, _ => 1.75 },
+            spread: if near { 0.95 } else { 0.60 }, lift: -0.55, flat: 1.0, seg: if near { 8 } else { 4 }, twigs: near,
+        }
+        m.tex(L_BARK, 10, if pine { 0xff7084a8 } else { 0xff7a8a98 })
+        if pine {
+            m.tube(v3(0.0, -0.4, 0.0), v3(0.35, hub * 0.5, 0.1), 0.34, 0.27, h.seg, false)
+            m.tube(v3(0.35, hub * 0.5, 0.1), v3(0.1, hub, 0.0), 0.27, 0.22, h.seg, false)
+        } else { m.tube(v3(0.0, -0.4, 0.0), v3(0.2, hub, 0.0), 0.26, 0.20, h.seg, false) }
+        for k in 0..5 {
+            let a = k.to_f32() * 1.257 + 0.3
+            limb_out(mut m, h, v3(0.1, hub, 0.0), v3(cosf(a) * 0.85, 0.72, sinf(a) * 0.85).norm(), if pine { 2.5 } else { 2.1 }, if pine { 0.14 } else { 0.11 }, 2, mut r)
+        }
+        return true
+    }
+    if kind == P_CACTUS {
+        let seg: u32 = if near { 14 } else { 7 }
+        m.set(mat4b(M_LAND, 5, 10, 2), 0xffffffff)
+        m.tube(v3(0.0, -0.3, 0.0), v3(0.0, 4.6, 0.0), 0.26, 0.24, seg, false)
+        m.ball(v3(0.0, 4.6, 0.0), 0.24, 0.30, 0.24, seg)
+        for k in 0..3 {
+            let a = k.to_f32() * 2.3 + 0.5
+            let y = 1.5 + k.to_f32() * 0.55
+            let d = v3(cosf(a), 0.0, sinf(a))
+            let e = v3(0.0, y, 0.0).mad(d, 0.85).add(v3(0.0, 0.18, 0.0))
+            m.tube(v3(0.0, y, 0.0), e, 0.15, 0.16, seg, false)
+            m.ball(e, 0.165, 0.165, 0.165, seg)
+            m.tube(e, e.add(v3(0.0, 1.5 - k.to_f32() * 0.25, 0.0)), 0.16, 0.14, seg, false)
+            m.ball(e.add(v3(0.0, 1.5 - k.to_f32() * 0.25, 0.0)), 0.14, 0.18, 0.14, seg)
+        }
+        return true
+    }
+    if kind == P_ROCK {
+        m.set(mat4b(M_LAND, 5, 11, 2), 0xffffffff)
+        let nu: u32 = if near { 22 } else { 10 }
+        let nv: u32 = if near { 14 } else { 6 }
+        m.patch(nu, nv, false, |u, v| {
+            let a = u * TAU
+            let b = (v - 0.5) * PI
+            let d = v3(cosf(a) * cosf(b), sinf(b), sinf(a) * cosf(b))
+            let f = vnoise(d.x * 1.7 + 9.0, d.y * 1.7 + d.z * 1.3 + 9.0, 4096, 5) * 0.55 + vnoise(d.x * 4.0 + 20.0, d.z * 4.0 + d.y * 3.0 + 20.0, 4096, 6) * 0.26 + 0.50
+            // Broken faces: snap the bulge toward planes.
+            let k = floorf(f * 7.0) / 7.0
+            d.scale(mix(f, k, 0.45)).add(v3(0.0, 0.25, 0.0))
+        })
+        return true
+    }
+    if kind == P_TUFT || kind == P_FERN || kind == P_SCRUB {
+        let r = Rng { s: 300 + kind }
+        if kind == P_SCRUB {
+            let h = Habit { mid: v3(0.0, 0.25, 0.0), half: v3(0.75, 0.55, 0.75), leaf: LF_SCRUB, cards: 1, size: 0.3, spread: 0.3, lift: 0.0, flat: 0.0, seg: 4, twigs: false }
+            let n: u32 = match lod { 0 => 34, 1 => 12, _ => 5 }
+            for _ in 0..n {
+                let a = r.range(0.0, TAU)
+                let q = r.f().sqrt()
+                let p = v3(cosf(a) * 0.62 * q, 0.12 + 0.46 * (1.0 - q * q) + r.range(-0.08, 0.10), sinf(a) * 0.62 * q)
+                spray(mut m, h, p, match lod { 0 => 0.17, 1 => 0.30, _ => 0.48 }, mut r)
+            }
+            return true
+        }
+        let fern = kind == P_FERN
+        m.set(mat4b(M_LEAF, 3, if fern { LF_FERN } else { LF_GRASS }, 0), 0xffffffff)
+        let n: u32 = (match lod { 0 => 34u32, 1 => 16u32, _ => 7u32 }) / (if fern { 2u32 } else { 1u32 })
+        for _ in 0..n {
+            let a = r.range(0.0, TAU)
+            let q = r.f().sqrt() * (if fern { 0.12f32 } else { 0.46f32 })
+            let o = v3(cosf(a) * q, -0.03, sinf(a) * q)
+            let b = a + r.range(-0.9, 0.9)
+            let w: f32 = (if fern { 0.055f32 } else { 0.0085f32 }) * (match lod { 0 => 1.0f32, 1 => 1.8f32, _ => 3.6f32 })
+            blade(mut m, o, b, if fern { r.range(0.5, 0.95) } else { r.range(0.06, 0.24) }, if fern { r.range(0.45, 0.8) } else { r.range(0.12, 0.34) }, w, r.f())
+        }
+        return true
+    }
+    false
+}
+
+/// Colour, light and translucence of foliage. `vT`: tone, height in the crown, unused, light reaching in.
+pub const F_LEAF: str = r#"
+bool foliage(inout Mat m,vec3 p,vec3 N,vec3 V,vec4 T4,vec2 uv,float kind,float leaf,float id,vec3 base,bool front){
+ int sp=int(leaf+.5),k=int(kind+.5);float t=1.;
+ if(k==0||k==2){float ly=k==2?12.:11.;vec4 a=texture(s0,vec3(uv,ly));float al=texture(s0,vec3(uv,ly),-1.).a;if(al<.42)return false;t=lum(a.rgb)/(k==2?.115:.215);}
+ float h1=h21(vec2(id,3.)+floor(base.xz*.3)),h2=h21(vec2(id,9.)+floor(base.xz*.3)+.5),tone=T4.r,hi=T4.g,sun=T4.a;vec3 c;vec3 tr=vec3(1.15,1.25,.42);
+ if(k==2){c=mix(vec3(.022,.046,.024),vec3(.044,.066,.026),h1)*(.75+.5*tone);sun=T4.r;tr=vec3(1.,1.2,.4);}
+ else if(k==1){c=vec3(.085,.115,.030)*T4.rgb*1.35;sun=.8;}
+ else if(sp==1||sp==0&&uScape==1){ // an English autumn: every tree on its own clock, turning from the top
+  float q=clamp(h1*1.02+(hi-.5)*.10+(tone-.5)*.07,0.,1.);
+  c=q<.26?mix(vec3(.105,.120,.026),vec3(.260,.190,.026),q/.26):q<.50?mix(vec3(.260,.190,.026),vec3(.400,.200,.022),(q-.26)/.24):q<.74?mix(vec3(.400,.200,.022),vec3(.360,.085,.014),(q-.50)/.24):mix(vec3(.360,.085,.014),vec3(.270,.022,.014),min((q-.74)/.18,1.));
+  c*=.86+.26*tone;tr=vec3(1.5,1.0,.35);}
+ else if(sp==0){c=mix(vec3(.050,.078,.020),vec3(.095,.115,.028),tone*.6+h1*.4);}
+ else if(sp==2){c=mix(vec3(.020,.036,.016),vec3(.040,.058,.022),tone);}
+ else if(sp==3){c=mix(vec3(.026,.052,.020),vec3(.060,.086,.028),tone);}
+ else if(sp==4){c=mix(vec3(.088,.088,.036),vec3(.150,.135,.060),tone);}
+ else if(sp==5){c=mix(vec3(.110,.105,.060),vec3(.230,.175,.095),tone*.6+h1*.4);}
+ else if(sp==6){vec3 g=uScape==4?vec3(.36,.24,.11):uScape==1?mix(vec3(.075,.095,.020),vec3(.26,.21,.075),h2*.8):uScape==3?vec3(.050,.082,.020):vec3(.085,.115,.030);c=mix(g,g*vec3(1.5,1.25,.9),tone*tone)*(.55+.75*hi);}
+ else if(sp==7){c=mix(vec3(.030,.058,.014),vec3(.080,.085,.020),tone*.5+h1*.5);}
+ else{c=uScape==1?mix(vec3(.42,.26,.03),vec3(.50,.36,.06),tone):mix(vec3(.075,.105,.026),vec3(.12,.14,.036),tone);}
+ m.alb=c*mix(1.,t,.75)*(.84+.32*vn(p.xz*.7+p.y*.6));m.rough=sp==6?.6:.52;m.ao=mix(.22,1.,sun);
+ m.n=front?N:normalize(mix(-N,N,.8));
+ float back=pow(max(dot(-V,uKey),0.),3.);m.emi=m.alb*tr*uKeyC*(.022+.20*back)*sun*sun*(.4+.6*vn(p.xz*.9+p.y*.7));
+ return true;
+}
+"#

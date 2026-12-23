@@ -1,0 +1,691 @@
+/// Landmarks and local building: a harbour town of plaster and clay tile, a castle in parkland,
+/// a wheel and a bridge over a lit bay, a chapel and a viaduct in the forest, a stone arch in the desert.
+namespace formula
+
+pub const P_BALLOON: u32 = 26
+const S_VILLA: u32 = 6
+const S_ARCADE: u32 = 7
+
+fn plaster(k: f32) -> u32 {
+    if k < 0.18 { return rgba(0.98, 0.80, 0.52, 1.0) }
+    if k < 0.34 { return rgba(0.96, 0.66, 0.46, 1.0) }
+    if k < 0.50 { return rgba(1.0, 0.92, 0.76, 1.0) }
+    if k < 0.62 { return rgba(0.94, 0.58, 0.46, 1.0) }
+    if k < 0.76 { return rgba(1.0, 0.96, 0.88, 1.0) }
+    if k < 0.88 { return rgba(0.98, 0.86, 0.62, 1.0) }
+    rgba(0.88, 0.72, 0.62, 1.0)
+}
+
+/// A hipped roof of clay tile over a rectangle; `u`, `v` run in metres across and up the slope.
+fn World.hip(mut w: World, b: Box2, y: f32, out: f32, pitch: f32, tint: u32) {
+    let x0 = b.x0 - out
+    let x1 = b.x1 + out
+    let z0 = b.z0 - out
+    let z1 = b.z1 + out
+    let ww = x1 - x0
+    let dd = z1 - z0
+    let r = fmin(ww, dd) * 0.5
+    let top = y + r * pitch
+    let along = ww >= dd
+    let a = if along { v3(x0 + r, top, (z0 + z1) * 0.5) } else { v3((x0 + x1) * 0.5, top, z0 + r) }
+    let c = if along { v3(x1 - r, top, (z0 + z1) * 0.5) } else { v3((x0 + x1) * 0.5, top, z1 - r) }
+    let p: [V3; 4] = [v3(x0, y, z1), v3(x1, y, z1), v3(x1, y, z0), v3(x0, y, z0)]
+    let sl = r * (1.0 + pitch * pitch).sqrt()
+    w.mesh.set(mat4b(M_LAND, 5, 12, 2), tint)
+    for k in 0..4 {
+        let e0 = p[k]
+        let e1 = p[(k + 1) % 4]
+        let d = e1.sub(e0)
+        let len = d.length()
+        let ax = d.scale(1.0 / len)
+        // The ridge ends nearest each end of this eave.
+        let t0 = if a.sub(e0).length() < c.sub(e0).length() { a } else { c }
+        let t1 = if a.sub(e1).length() <= c.sub(e1).length() { a } else { c }
+        let n = ax.cross(t0.sub(e0)).norm()
+        if n.y < 0.0 { n = n.scale(-1.0) }
+        let i = w.mesh.vert(e0, n, 0.0, 0.0)
+        let _ = w.mesh.vert(e1, n, len, 0.0)
+        let _ = w.mesh.vert(t1, n, t1.sub(e0).dot(ax), sl)
+        let _ = w.mesh.vert(t0, n, t0.sub(e0).dot(ax), sl)
+        w.mesh.tri(i, i + 1, i + 2)
+        w.mesh.tri(i, i + 2, i + 3)
+    }
+    // Soffit and gutter.
+    w.mesh.tex(L_STUCCO, 8, 0xffd8dce4)
+    w.mesh.aabb(v3(x0, y - 0.16, z0), v3(x1, y - 0.005, z1), ALL)
+}
+
+/// One town house about the origin, front to +z.
+fn World.villa(mut w: World, wide: f32, deep: f32, floors: u32, front: bool) {
+    let fh: f32 = 3.25
+    let gh: f32 = if front { 4.1 } else { 3.25 }
+    let b = Box2 { x0: -wide * 0.5, x1: wide * 0.5, z0: -deep * 0.5, z1: deep * 0.5, h: 0.0 }
+    let seed = w.rng.pick(256)
+    let tint = plaster(w.rng.f())
+    let top = gh + floors.to_f32() * fh
+    // The footing runs down into the slope.
+    w.mesh.tex(L_STONE, 5, 0xffb4c0cc)
+    w.mesh.aabb(v3(b.x0 - 0.06, -6.0, b.z0 - 0.06), v3(b.x1 + 0.06, 0.55, b.z1 + 0.06), NO_BASE)
+    w.walls(b, 0.0, gh, if front { S_ARCADE } else { S_VILLA }, tint, seed)
+    w.walls(b, gh, top, S_VILLA, tint, seed)
+    w.mesh.tex(L_STUCCO, 8, 0xffe4ecf4)
+    w.band(b, gh - 0.10, 0.22, 0.10)
+    w.band(b, top - 0.34, 0.20, 0.16)
+    let bays = fmax(floorf(wide / 3.0 + 0.5), 1.0)
+    let bw = wide / bays
+    // Balconies with iron rails, and awnings over the ground floor.
+    for f in 0..floors {
+        let y = gh + f.to_f32() * fh
+        for q in 0..bays.to_u32() {
+            if w.rng.f() < (if front { 0.42 } else { 0.16 }) {
+                let x = b.x0 + (q.to_f32() + 0.5) * bw
+                w.mesh.tex(L_STUCCO, 8, 0xffdce4ec)
+                w.mesh.aabb(v3(x - 0.95, y + 0.02, b.z1), v3(x + 0.95, y + 0.17, b.z1 + 0.85), ALL)
+                w.mesh.set(mat4b(M_PAINT, 0, 0, 0), 0xff1c1a18)
+                w.mesh.aabb(v3(x - 0.95, y + 1.07, b.z1 + 0.80), v3(x + 0.95, y + 1.12, b.z1 + 0.85), ALL)
+                w.mesh.aabb(v3(x - 0.95, y + 1.07, b.z1), v3(x - 0.90, y + 1.12, b.z1 + 0.85), ALL)
+                w.mesh.aabb(v3(x + 0.90, y + 1.07, b.z1), v3(x + 0.95, y + 1.12, b.z1 + 0.85), ALL)
+                if front {
+                    for e in 0..10 {
+                        let xx = x - 0.94 + e.to_f32() * 0.207
+                        w.mesh.aabb(v3(xx, y + 0.17, b.z1 + 0.815), v3(xx + 0.018, y + 1.07, b.z1 + 0.833), NO_BASE)
+                    }
+                }
+            }
+        }
+    }
+    if front {
+        for q in 0..bays.to_u32() {
+            if w.rng.f() < 0.55 {
+                let x = b.x0 + (q.to_f32() + 0.5) * bw
+                let hue = w.rng.pick(4)
+                let col = match hue { 0 => rgba(0.55, 0.035, 0.03, 1.0), 1 => rgba(0.03, 0.17, 0.12, 1.0), 2 => rgba(0.04, 0.10, 0.30, 1.0), _ => rgba(0.62, 0.30, 0.05, 1.0) }
+                for e in 0u32..8 {
+                    w.mesh.set(mat4b(M_PAINT, 0, 0, 0), if e % 2 == 0 { col } else { 0xffd8e0e6 })
+                    let xa = x - bw * 0.44 + e.to_f32() * bw * 0.11
+                    let xb = xa + bw * 0.11
+                    w.mesh.quad(v3(xa, 2.75, b.z1 + 1.5), v3(xb, 2.75, b.z1 + 1.5), v3(xb, 3.45, b.z1 + 0.02), v3(xa, 3.45, b.z1 + 0.02))
+                    w.mesh.quad(v3(xa, 2.52, b.z1 + 1.51), v3(xb, 2.52, b.z1 + 1.51), v3(xb, 2.76, b.z1 + 1.5), v3(xa, 2.76, b.z1 + 1.5))
+                    w.mesh.quad(v3(xb, 2.74, b.z1 + 1.5), v3(xa, 2.74, b.z1 + 1.5), v3(xa, 3.44, b.z1 + 0.02), v3(xb, 3.44, b.z1 + 0.02))
+                }
+            }
+        }
+    }
+    let tone = w.rng.range(0.82, 1.06)
+    if w.rng.f() < 0.84 { w.hip(b, top, 0.55, w.rng.range(0.34, 0.46), rgba(tone, tone, tone, 1.0)) } else {
+        // A roof terrace under a pergola.
+        w.mesh.tex(L_PAVER, 6, 0xff9cb4d4)
+        w.mesh.quad(v3(b.x0, top, b.z1), v3(b.x1, top, b.z1), v3(b.x1, top, b.z0), v3(b.x0, top, b.z0))
+        w.mesh.tex(L_STUCCO, 8, tint)
+        w.mesh.aabb(v3(b.x0, top, b.z0), v3(b.x1, top + 0.95, b.z0 + 0.25), NO_BASE)
+        w.mesh.aabb(v3(b.x0, top, b.z1 - 0.25), v3(b.x1, top + 0.95, b.z1), NO_BASE)
+        w.mesh.aabb(v3(b.x0, top, b.z0), v3(b.x0 + 0.25, top + 0.95, b.z1), NO_BASE)
+        w.mesh.aabb(v3(b.x1 - 0.25, top, b.z0), v3(b.x1, top + 0.95, b.z1), NO_BASE)
+        w.mesh.tex(L_BARK, 10, 0xffb0c0d0)
+        for e in 0..7 {
+            let xx = mix(b.x0 + 1.0, b.x1 - 1.0, e.to_f32() / 6.0)
+            w.mesh.aabb(v3(xx - 0.06, top + 2.5, b.z0 + 0.8), v3(xx + 0.06, top + 2.65, b.z0 + 4.6), ALL)
+            if e % 3 == 0 { w.mesh.aabb(v3(xx - 0.07, top, b.z0 + 4.2), v3(xx + 0.07, top + 2.5, b.z0 + 4.34), ALL) }
+        }
+    }
+    let cx = w.rng.range(b.x0 + 1.2, b.x1 - 1.8)
+    let cz = w.rng.range(b.z0 + 1.2, b.z1 - 1.8)
+    w.mesh.tex(L_STUCCO, 8, tint)
+    w.mesh.aabb(v3(cx, top, cz), v3(cx + 0.7, top + fmin(wide, deep) * 0.24 + 1.0, cz + 0.55), NO_BASE)
+}
+
+/// Sets a house on the ground at `p`, facing `yaw`.
+fn World.villa_at(mut w: World, p: V3, yaw: f32, wide: f32, deep: f32, floors: u32, front: bool) {
+    let from = w.mesh.v.len()
+    w.villa(wide, deep, floors, front)
+    w.mesh.turn(from, p, yaw)
+    w.solid(p, yaw, wide, deep, p.y + 4.0 + floors.to_f32() * 3.25)
+    w.taken.push((p.x, p.z, (wide + deep) * 0.25 + 0.4))
+}
+
+fn World.low_at(w: World, x: f32, z: f32, r: f32) -> f32 {
+    fmin(fmin(w.ground_at(x + r, z), w.ground_at(x - r, z)), fmin(w.ground_at(x, z + r), w.ground_at(x, z - r)))
+}
+
+/// Terraced streets along the barriers, then houses climbing the hill.
+fn World.old_town(mut w: World, t: Track) {
+    let n = t.p.len()
+    for pass in 0..2 {
+        for s in 0..2u64 {
+            let sg: f32 = if s == 0 { 1.0 } else { -1.0 }
+            let i: u64 = 0
+            w.open()
+            let since: u32 = 0
+            while i < n {
+                let wide = w.rng.range(8.5, 13.5)
+                let deep = w.rng.range(9.5, 12.5)
+                let set = t.wall[s][i] + (if pass == 0 { 6.0f32 } else { 31.0f32 })
+                let f = t.n[i].scale(-sg)
+                let p = t.p[i].mad(f, -(set + deep * 0.5))
+                let r = fmax(wide, deep) * 0.5
+                if w.free(p.x, p.z, r) && w.free(p.x + f.x * 4.0, p.z + f.z * 4.0, r - 3.0) {
+                    let y = w.low_at(p.x, p.z, r)
+                    if y > -2.0 {
+                        w.villa_at(v3(p.x, y, p.z), atan2f(f.x, f.z), wide, deep, 3 + w.rng.pick(4), pass == 0)
+                        since += 1
+                    }
+                    i += (wide * 0.98 / t.ds).to_u64() + 1
+                } else { i += 2 }
+                if since >= 8 {
+                    w.close(true)
+                    w.open()
+                    since = 0
+                }
+            }
+            w.close(true)
+        }
+    }
+    // Lanes and gardens up the slope, built in blocks of ground.
+    let cell: f32 = 76.0
+    let m = (w.gn.to_f32() * w.gc / cell).to_u32()
+    for j in 0..m {
+        for i in 0..m {
+            let bx = w.gx + i.to_f32() * cell
+            let bz = w.gz + j.to_f32() * cell
+            let g0 = w.gap_at(bx + cell * 0.5, bz + cell * 0.5)
+            if g0 < -30.0 || g0 > 420.0 { continue }
+            w.open()
+            let first = w.mesh.i.len()
+            for k in 0..16 {
+                let x = bx + ((k % 4).to_f32() + w.rng.range(0.25, 0.75)) * cell * 0.25
+                let z = bz + ((k / 4).to_f32() + w.rng.range(0.25, 0.75)) * cell * 0.25
+                let gap = w.gap_at(x, z)
+                let y = w.ground_at(x, z)
+                if gap > 24.0 && y > 2.2 && w.rng.f() < mix(0.86, 0.34, smooth(20.0, 150.0, y)) && w.free(x, z, 8.0) {
+                    let a = w.ground_at(x + 6.0, z) - w.ground_at(x - 6.0, z)
+                    let b = w.ground_at(x, z + 6.0) - w.ground_at(x, z - 6.0)
+                    if absf(a) + absf(b) < 15.0 {
+                        let yaw = if absf(a) + absf(b) < 1.0 { w.rng.pick(4).to_f32() * 1.571 + 0.2 } else { atan2f(-a, -b) }
+                        let floors: u32 = 1 + w.rng.pick(if y < 40.0 { 4 } else { 2 })
+                        w.villa_at(v3(x, w.low_at(x, z, 5.0) + 0.3, z), yaw, w.rng.range(8.0, 12.5), w.rng.range(8.0, 10.5), floors, false)
+                    }
+                }
+            }
+            if w.mesh.i.len() > first { w.close(false) }
+        }
+    }
+}
+
+/// Finds open ground: the best-scoring free spot between `g0` and `g1` metres off the track.
+fn World.spot(mut w: World, g0: f32, g1: f32, r: f32, high: f32, near: V3) -> V3 {
+    let best = v3(0.0, -1000.0, 0.0)
+    let bs: f32 = -1.0e9
+    let size = w.gn.to_f32() * w.gc
+    for _ in 0..2600 {
+        let x = w.gx + w.rng.f() * size
+        let z = w.gz + w.rng.f() * size
+        let gap = w.gap_at(x, z)
+        if gap > g0 && gap < g1 && w.free(x, z, r) {
+            let y = w.low_at(x, z, r * 0.7)
+            if y < -1.4 { continue }
+            let steep = absf(w.ground_at(x + r, z) - w.ground_at(x - r, z)) + absf(w.ground_at(x, z + r) - w.ground_at(x, z - r))
+            let sc = y * high - steep * 1.3 - (sq(x - near.x) + sq(z - near.z)).sqrt() * 0.05
+            if sc > bs {
+                bs = sc
+                best = v3(x, y, z)
+            }
+        }
+    }
+    best
+}
+
+fn World.merlons(mut w: World, a: V3, b: V3, thick: f32) {
+    let d = b.sub(a)
+    let len = v3(d.x, 0.0, d.z).length()
+    let yaw = atan2f(d.x, d.z) - PI * 0.5
+    let n = (len / 1.9).to_u32()
+    for k in 0..n {
+        if w.rng.f() < 0.86 { w.mesh.obox(a.lerp(b, (k.to_f32() + 0.5) / n.to_f32()), yaw, 1.05, 1.0, thick, NO_BASE) }
+    }
+}
+fn World.tower(mut w: World, p: V3, r: f32, h: f32, whole: bool) {
+    w.mesh.tex(L_STONE, 4, 0xffb0c0cc)
+    w.mesh.tube(p.add(v3(0.0, -8.0, 0.0)), p.add(v3(0.0, h, 0.0)), r * 1.10, r, 28, true)
+    if whole {
+        w.mesh.tube(p.add(v3(0.0, h - 0.2, 0.0)), p.add(v3(0.0, h + 1.2, 0.0)), r * 1.12, r * 1.14, 28, true)
+        for k in 0..12 {
+            let a = k.to_f32() / 12.0 * TAU
+            w.mesh.obox(p.add(v3(sinf(a) * r * 1.05, h + 1.2, cosf(a) * r * 1.05)), a, 0.95, 1.0, 0.5, NO_BASE)
+        }
+    } else {
+        for k in 0..14 {
+            let a = k.to_f32() / 14.0 * TAU
+            w.mesh.obox(p.add(v3(sinf(a) * r * 0.9, h, cosf(a) * r * 0.9)), a, r * 0.42, 0.6 + 3.2 * w.rng.f() * w.rng.f(), 0.8, NO_BASE)
+        }
+    }
+    // Arrow slits.
+    w.mesh.set(mat4b(M_PAINT, 0, 0, 0), 0xff0a0a0c)
+    for k in 0..9 {
+        let a = k.to_f32() * 2.399
+        let y = h * (0.25 + 0.6 * fract(k.to_f32() * 0.37))
+        w.mesh.obox(p.add(v3(sinf(a) * r * 1.035, y, cosf(a) * r * 1.035)), a, 0.16, 1.5, 0.12, ALL)
+    }
+}
+fn World.castle(mut w: World, at: V3, yaw: f32) {
+    w.open()
+    let from = w.mesh.v.len()
+    let c: [V3; 5] = [v3(-31.0, 0.0, -22.0), v3(29.0, 0.0, -25.0), v3(35.0, 0.0, 19.0), v3(3.0, 0.0, 30.0), v3(-33.0, 0.0, 20.0)]
+    for k in 0..5 {
+        let a = c[k]
+        let b = c[(k + 1) % 5]
+        let h: f32 = if k == 1 { 7.5 } else { 10.5 }
+        let d = b.sub(a)
+        w.mesh.tex(L_STONE, 4, 0xffa8b8c4)
+        w.mesh.obox(a.lerp(b, 0.5).add(v3(0.0, -8.0, 0.0)), atan2f(d.x, d.z) - PI * 0.5, d.length(), h + 8.0, 2.2, NO_BASE)
+        if k != 1 { w.merlons(a.add(v3(0.0, h, 0.0)), b.add(v3(0.0, h, 0.0)), 0.7) }
+        w.tower(a, 4.6, 15.0 + (k % 3).to_f32() * 2.2, k != 2)
+    }
+    // The keep, with corner turrets and a roof of slate.
+    w.mesh.tex(L_STONE, 4, 0xffa4b4c0)
+    w.mesh.aabb(v3(-11.0, -4.0, -10.0), v3(9.0, 25.0, 8.0), NO_BASE)
+    w.merlons(v3(-11.0, 25.0, -9.6), v3(9.0, 25.0, -9.6), 0.7)
+    w.merlons(v3(-11.0, 25.0, 7.6), v3(9.0, 25.0, 7.6), 0.7)
+    w.merlons(v3(-10.6, 25.0, -10.0), v3(-10.6, 25.0, 8.0), 0.7)
+    w.merlons(v3(8.6, 25.0, -10.0), v3(8.6, 25.0, 8.0), 0.7)
+    for k in 0..4 { w.tower(v3(if k % 2 == 0 { -11.0 } else { 9.0 }, 0.0, if k < 2 { -10.0 } else { 8.0 }), 2.3, 29.5, true) }
+    w.mesh.set(mat4b(M_PAINT, 0, 0, 0), 0xff120e0c)
+    for f in 0..3 { for k in 0..3 { for s in 0..2 {
+        let x = -7.0 + k.to_f32() * 6.0
+        let y = 6.0 + f.to_f32() * 6.2
+        w.mesh.aabb(v3(x - 0.55, y, if s == 0 { 7.9 } else { -10.1 }), v3(x + 0.55, y + 2.4, if s == 0 { 8.06 } else { -9.9 }), ALL)
+    } } }
+    // Gatehouse.
+    w.mesh.tex(L_STONE, 4, 0xffa8b8c4)
+    w.mesh.aabb(v3(12.0, -4.0, 20.0), v3(23.0, 13.5, 30.0), NO_BASE)
+    w.mesh.set(mat4b(M_PAINT, 0, 0, 0), 0xff0c1018)
+    w.mesh.aabb(v3(15.3, 0.0, 29.9), v3(19.7, 5.6, 30.08), ALL)
+    w.mesh.turn(from, at, yaw)
+    w.close(true)
+    w.taken.push((at.x, at.z, 48.0))
+    w.prop(P_FLAG, at.add(v3(-1.0 * cosf(yaw), 25.0, sinf(yaw))), yaw, 1.3, 0.1)
+}
+
+/// Bell tower, dome and nave: the harbour town's church, or a stone chapel with a slate spire.
+fn World.church(mut w: World, at: V3, yaw: f32, alpine: bool) {
+    w.open()
+    let from = w.mesh.v.len()
+    let wall: u32 = if alpine { 0xffb0b8bc } else { 0xffbcdcfa }
+    let layer = if alpine { L_STONE } else { L_STUCCO }
+    let k: f32 = if alpine { 0.62 } else { 1.0 }
+    w.mesh.tex(layer, 5, wall)
+    let nw = 7.5 * k
+    let nl = 17.0 * k
+    let nh = 13.0 * k
+    w.mesh.aabb(v3(-nw, -6.0, -nl), v3(nw, nh, nl), NO_BASE)
+    let slate: u32 = if alpine { 0xff5c5450 } else { 0xffffffff }
+    let ridge = nh + nw * (if alpine { 1.25 } else { 0.5 })
+    w.mesh.set(mat4b(M_LAND, 5, if alpine { 13 } else { 12 }, 2), slate)
+    for s in 0..2 {
+        let sx: f32 = if s == 0 { 1.0 } else { -1.0 }
+        let e = nw + 0.7
+        let a = v3(sx * e, nh - 0.3, sx * (nl + 0.6))
+        let b = v3(sx * e, nh - 0.3, -sx * (nl + 0.6))
+        let l = nl * 2.0 + 1.2
+        w.mesh.quad_uv(a, b, v3(0.0, ridge, -sx * (nl + 0.6)), v3(0.0, ridge, sx * (nl + 0.6)), 0.0, 0.0, l, e * 1.4)
+    }
+    w.mesh.tex(layer, 5, wall)
+    for s in 0..2 {
+        let z = if s == 0 { nl } else { -nl }
+        let n = v3(0.0, 0.0, if s == 0 { 1.0 } else { -1.0 })
+        let i = w.mesh.vert(v3(-nw, nh - 0.01, z), n, 0.0, 0.0)
+        let _ = w.mesh.vert(v3(nw, nh - 0.01, z), n, 1.0, 0.0)
+        let _ = w.mesh.vert(v3(0.0, ridge - 0.3, z), n, 0.5, 1.0)
+        w.mesh.tri(i, i + 1, i + 2)
+    }
+    // Tower.
+    let tx = nw + 2.6 * k
+    let tw = 3.1 * k
+    let th = (if alpine { 27.0 } else { 34.0 }) * k
+    w.mesh.aabb(v3(tx - tw, -6.0, nl - tw * 2.0), v3(tx + tw, th, nl), NO_BASE)
+    w.mesh.tex(L_STONE, 6, 0xffc4d0dc)
+    let tb = Box2 { x0: tx - tw, x1: tx + tw, z0: nl - tw * 2.0, z1: nl, h: 0.0 }
+    w.band(tb, th - 6.4 * k, 0.4, 0.3)
+    w.band(tb, th - 0.4, 0.5, 0.4)
+    w.mesh.set(mat4b(M_PAINT, 0, 0, 0), 0xff14100e)
+    for e in 0..4 {
+        let a = e.to_f32() * 1.5708
+        let c = v3(tx + sinf(a) * (tw + 0.02), th - 5.2 * k, nl - tw + cosf(a) * (tw + 0.02))
+        w.mesh.obox(c, a, 1.5 * k, 3.6 * k, 0.1, ALL)
+    }
+    let mid = v3(tx, th, nl - tw)
+    if alpine {
+        w.mesh.set(mat4b(M_LAND, 5, 13, 2), slate)
+        w.mesh.tube(mid, mid.add(v3(0.0, 15.0, 0.0)), tw * 1.45, 0.05, 8, false)
+    } else {
+        w.mesh.set(mat4b(M_LAND, 5, 12, 2), 0xffffffff)
+        w.mesh.tube(mid, mid.add(v3(0.0, 5.0, 0.0)), tw * 1.42, 0.1, 4, false)
+        // Drum and dome over the crossing.
+        w.mesh.tex(L_STUCCO, 5, wall)
+        w.mesh.tube(v3(0.0, nh, -6.0), v3(0.0, nh + 7.0, -6.0), 6.2, 6.0, 28, true)
+        w.mesh.set(mat4b(M_LAND, 5, 13, 2), 0xffb8b070)
+        w.mesh.ball(v3(0.0, nh + 7.0, -6.0), 6.3, 6.0, 6.3, 28)
+        w.mesh.tex(L_STONE, 6, 0xffe0e8f0)
+        w.mesh.tube(v3(0.0, nh + 12.6, -6.0), v3(0.0, nh + 15.4, -6.0), 0.9, 0.8, 12, true)
+    }
+    w.mesh.turn(from, at, yaw)
+    w.close(true)
+    w.taken.push((at.x, at.z, 24.0 * k))
+}
+
+/// A lighthouse at the end of a breakwater.
+fn World.mole(mut w: World, from: V3, to: V3) {
+    w.open()
+    let d = to.sub(from)
+    let len = d.length()
+    let yaw = atan2f(d.x, d.z)
+    w.mesh.tex(L_STONE, 4, 0xffa8b4bc)
+    w.mesh.obox(from.lerp(to, 0.5).add(v3(0.0, -7.0, 0.0)), yaw, 9.0, 8.8, len, NO_BASE)
+    w.mesh.obox(from.lerp(to, 0.5).add(v3(0.0, 1.8, 0.0)).mad(v3(cosf(yaw), 0.0, -sinf(yaw)), 3.9), yaw, 1.2, 1.5, len, NO_BASE)
+    let p = v3(to.x, 1.8, to.z)
+    w.mesh.tube(p.add(v3(0.0, -8.0, 0.0)), p.add(v3(0.0, 0.8, 0.0)), 8.0, 7.4, 28, true)
+    for k in 0..5 {
+        w.mesh.set(mat4b(M_PAINT, 0, 0, 0), if k % 2 == 0 { 0xffe0e6ea } else { blood_red() })
+        let r0 = 3.0 - k.to_f32() * 0.22
+        w.mesh.tube(p.add(v3(0.0, 0.8 + k.to_f32() * 3.6, 0.0)), p.add(v3(0.0, 4.4 + k.to_f32() * 3.6, 0.0)), r0, r0 - 0.22, 28, false)
+    }
+    w.mesh.set(mat4b(M_PAINT, 0, 0, 0), 0xff1a1816)
+    w.mesh.tube(p.add(v3(0.0, 18.8, 0.0)), p.add(v3(0.0, 19.2, 0.0)), 2.8, 2.8, 28, true)
+    w.mesh.tube(p.add(v3(0.0, 21.8, 0.0)), p.add(v3(0.0, 23.4, 0.0)), 1.9, 0.1, 20, true)
+    w.mesh.set(mat4b(M_GLOW, 120, 1, 0), 0xffb0e0ff)
+    w.mesh.tube(p.add(v3(0.0, 19.2, 0.0)), p.add(v3(0.0, 21.8, 0.0)), 1.3, 1.3, 16, true)
+    w.close(true)
+}
+
+/// Sixty metres of wheel, every spoke lit.
+fn World.wheel(mut w: World, at: V3, yaw: f32) {
+    w.open()
+    let from = w.mesh.v.len()
+    let r: f32 = 44.0
+    let c = v3(0.0, 50.0, 0.0)
+    w.mesh.set(mat4b(M_PAINT, 0, 0, 0), 0xffb8b4b0)
+    for s in 0..2 {
+        let z: f32 = if s == 0 { 5.0 } else { -5.0 }
+        w.mesh.tube(v3(-17.0, -2.0, z * 2.0), c.add(v3(0.0, 0.0, z)), 0.9, 0.6, 10, false)
+        w.mesh.tube(v3(17.0, -2.0, z * 2.0), c.add(v3(0.0, 0.0, z)), 0.9, 0.6, 10, false)
+    }
+    w.mesh.tube(c.add(v3(0.0, 0.0, -5.6)), c.add(v3(0.0, 0.0, 5.6)), 1.9, 1.9, 18, true)
+    let n: u32 = 48
+    for k in 0..n {
+        let a0 = k.to_f32() / n.to_f32() * TAU
+        let a1 = (k + 1).to_f32() / n.to_f32() * TAU
+        let p0 = v3(sinf(a0), cosf(a0), 0.0)
+        let p1 = v3(sinf(a1), cosf(a1), 0.0)
+        for s in 0..2 {
+            let z: f32 = if s == 0 { 1.5 } else { -1.5 }
+            w.mesh.set(mat4b(M_GLOW, 140, 1, 0), if (k / 4) % 2 == 0 { rgba(1.0, 0.10, 0.16, 1.0) } else { rgba(1.0, 0.86, 0.72, 1.0) })
+            w.mesh.tube(c.mad(p0, r).add(v3(0.0, 0.0, z)), c.mad(p1, r).add(v3(0.0, 0.0, z)), 0.22, 0.22, 5, false)
+        }
+        if k % 2 == 0 {
+            w.mesh.set(mat4b(M_GLOW, 70, 1, 0), rgba(1.0, 0.22, 0.24, 1.0))
+            w.mesh.tube(c.mad(p0, 2.0), c.mad(p0, r), 0.10, 0.07, 4, false)
+            w.mesh.set(mat4b(M_PAINT, 0, 0, 0), 0xffe0dcd8)
+            w.mesh.ball(c.mad(p0, r + 2.6), 1.7, 1.9, 2.4, 12)
+            w.mesh.set(mat4b(M_GLOW, 60, 1, 0), rgba(1.0, 0.78, 0.50, 1.0))
+            w.mesh.ball(c.mad(p0, r + 2.6), 1.74, 0.8, 2.44, 12)
+        }
+    }
+    w.mesh.turn(from, at, yaw)
+    w.close(true)
+    w.light(at.add(v3(0.0, 24.0, 0.0)), v3(1.0, 0.25, 0.28).scale(900.0), 70.0)
+    w.taken.push((at.x, at.z, 26.0))
+}
+
+/// A suspension bridge walking out over the bay.
+fn World.span(mut w: World, a: V3, b: V3) {
+    let d = b.sub(a)
+    let len = d.length()
+    let yaw = atan2f(d.x, d.z)
+    w.open()
+    let from = w.mesh.v.len()
+    let deck: f32 = 24.0
+    w.mesh.set(mat4b(M_PAINT, 0, 0, 0), 0xff383430)
+    w.mesh.aabb(v3(-11.0, deck - 2.6, 0.0), v3(11.0, deck, len), ALL)
+    let bay: f32 = 420.0
+    let m = (len / bay).to_u32() + 1
+    let red = rgba(1.0, 0.13, 0.12, 1.0)
+    for k in 0..m {
+        let z = bay * (k.to_f32() + 0.5)
+        for s in 0..2 {
+            let x: f32 = if s == 0 { 12.0 } else { -12.0 }
+            w.mesh.set(mat4b(M_PAINT, 0, 0, 0), 0xff504c48)
+            w.mesh.aabb(v3(x - 2.0, -12.0, z - 3.0), v3(x + 2.0, 108.0, z + 3.0), ALL)
+            w.mesh.set(mat4b(M_GLOW, 90, 1, 0), red)
+            w.mesh.aabb(v3(x - 2.1, deck + 3.0, z - 0.25), v3(x + 2.1, 107.0, z + 0.25), ALL)
+            // Main cable and hangers.
+            for q in 0u32..28 {
+                let u0 = q.to_f32() / 28.0
+                let u1 = (q + 1).to_f32() / 28.0
+                let y0 = deck + 4.0 + 78.0 * sq(1.0 - 2.0 * u0) * 1.02
+                let y1 = deck + 4.0 + 78.0 * sq(1.0 - 2.0 * u1) * 1.02
+                w.mesh.set(mat4b(M_GLOW, 120, 1, 0), rgba(1.0, 0.88, 0.70, 1.0))
+                w.mesh.tube(v3(x, y0, z + u0 * bay), v3(x, y1, z + u1 * bay), 0.30, 0.30, 4, false)
+                w.mesh.set(mat4b(M_PAINT, 0, 0, 0), 0xff504c48)
+                w.mesh.aabb(v3(x - 0.08, deck, z + u0 * bay - 0.08), v3(x + 0.08, y0, z + u0 * bay + 0.08), ALL)
+            }
+        }
+        w.mesh.set(mat4b(M_PAINT, 0, 0, 0), 0xff504c48)
+        w.mesh.aabb(v3(-12.0, 88.0, z - 2.0), v3(12.0, 93.0, z + 2.0), ALL)
+        w.mesh.aabb(v3(-12.0, 56.0, z - 2.0), v3(12.0, 60.0, z + 2.0), ALL)
+    }
+    // Streams of head and tail lamps.
+    for k in 0..(len / 9.0).to_u32() {
+        let z = k.to_f32() * 9.0 + w.rng.f() * 6.0
+        let s = w.rng.f() < 0.5
+        w.mesh.set(mat4b(M_GLOW, 190, 1, 0), if s { rgba(1.0, 0.95, 0.85, 1.0) } else { rgba(1.0, 0.05, 0.03, 1.0) })
+        let x = (if s { 3.0f32 } else { -3.0f32 }) + w.rng.range(-0.3, 0.3) + (if w.rng.f() < 0.5 { 3.4f32 } else { 0.0f32 }) * (if s { 1.0f32 } else { -1.0f32 })
+        w.mesh.aabb(v3(x - 0.8, deck + 0.6, z), v3(x + 0.8, deck + 0.95, z + 0.3), ALL)
+    }
+    w.mesh.turn(from, a, yaw)
+    w.close(true)
+    let c = w.chunks.len() - 1
+    w.chunks[c].wild = true
+}
+
+/// Stone arches striding across a valley.
+fn World.viaduct(mut w: World, a: V3, b: V3, h: f32) {
+    let d = b.sub(a)
+    let len = v3(d.x, 0.0, d.z).length()
+    w.open()
+    let from = w.mesh.v.len()
+    let span: f32 = 17.0
+    let n = (len / span).to_u32()
+    w.mesh.tex(L_STONE, 4, 0xff98a0a4)
+    for k in 0..n {
+        let z = k.to_f32() * span
+        w.mesh.aabb(v3(-2.6, -60.0, z - 1.8), v3(2.6, h - 8.0, z + 1.8), NO_BASE)
+        // The arch ring, filled above.
+        for q in 0..14 {
+            let a0 = q.to_f32() / 14.0 * PI
+            let a1 = (q + 1).to_f32() / 14.0 * PI
+            let r = span * 0.5 - 1.8
+            let c = z + span * 0.5
+            let z0 = c - cosf(a0) * r
+            let z1 = c - cosf(a1) * r
+            let y0 = h - 8.0 + sinf(a0) * r * 0.92
+            let y1 = h - 8.0 + sinf(a1) * r * 0.92
+            w.mesh.quad(v3(-2.4, y1, z1), v3(2.4, y1, z1), v3(2.4, y0, z0), v3(-2.4, y0, z0))
+            w.mesh.quad(v3(2.4, y0, z0), v3(2.4, y1, z1), v3(2.4, h, z1), v3(2.4, h, z0))
+            w.mesh.quad(v3(-2.4, y1, z1), v3(-2.4, y0, z0), v3(-2.4, h, z0), v3(-2.4, h, z1))
+        }
+        for s in 0..2 {
+            let x: f32 = if s == 0 { 2.4 } else { -2.4 }
+            w.mesh.quad(v3(x, h - 8.0, z - 1.8), v3(x, h - 8.0, z + 1.8), v3(x, h, z + 1.8), v3(x, h, z - 1.8))
+            w.mesh.quad(v3(x, h - 8.0, z + 1.8), v3(x, h - 8.0, z - 1.8), v3(x, h, z - 1.8), v3(x, h, z + 1.8))
+        }
+    }
+    w.mesh.aabb(v3(-2.9, h, -2.0), v3(2.9, h + 0.6, len), ALL)
+    w.mesh.aabb(v3(-2.9, h + 0.6, -2.0), v3(-2.5, h + 1.6, len), ALL)
+    w.mesh.aabb(v3(2.5, h + 0.6, -2.0), v3(2.9, h + 1.6, len), ALL)
+    w.mesh.turn(from, v3(a.x, 0.0, a.z), atan2f(d.x, d.z))
+    w.close(true)
+}
+
+/// A span of red rock worn through by wind.
+fn World.arch(mut w: World, at: V3, yaw: f32, s: f32) {
+    w.open()
+    let from = w.mesh.v.len()
+    w.mesh.set(mat4b(M_LAND, 5, 11, 2), 0xffffffff)
+    w.mesh.patch(40, 20, false, |u, v| {
+        let a = mix(-0.12, 1.12, u) * PI
+        let ring = v * TAU
+        let c = v3(-cosf(a) * 21.0, sinf(a) * 19.0 - 1.0, sinf(a * 2.0) * 1.8)
+        let foot = absf(u - 0.5) * 2.0
+        let r = mix(3.6, 8.2, foot * foot * foot) * (0.80 + 0.45 * vnoise(u * 9.0 + 3.0, sinf(ring) * 1.2 + 5.0, 4096, 11) + 0.18 * vnoise(u * 27.0 + 3.0, cosf(ring) * 3.0 + 9.0, 4096, 12))
+        let out = v3(-cosf(a), sinf(a), 0.0)
+        c.mad(out, cosf(ring) * r).add(v3(0.0, 0.0, sinf(ring) * r * 0.85)).scale(s)
+    })
+    w.mesh.turn(from, at, yaw)
+    w.close(true)
+    w.taken.push((at.x, at.z, 30.0 * s))
+}
+
+/// Timber chalet with a deep roof.
+fn World.chalet(mut w: World, at: V3, yaw: f32) {
+    let from = w.mesh.v.len()
+    w.mesh.tex(L_STONE, 5, 0xffa8b0b4)
+    w.mesh.aabb(v3(-5.5, -5.0, -6.5), v3(5.5, 2.6, 6.5), NO_BASE)
+    w.mesh.tex(L_BARK, 9, 0xff6c8cb0)
+    w.mesh.aabb(v3(-5.6, 2.6, -6.6), v3(5.6, 6.2, 6.6), NO_BASE)
+    w.mesh.aabb(v3(-5.9, 2.5, 6.4), v3(5.9, 2.75, 8.0), ALL)
+    w.mesh.aabb(v3(-5.9, 3.6, 7.9), v3(5.9, 3.75, 8.05), ALL)
+    for s in 0..2 {
+        let z: f32 = if s == 0 { 6.6 } else { -6.6 }
+        let n = v3(0.0, 0.0, if s == 0 { 1.0 } else { -1.0 })
+        let i = w.mesh.vert(v3(-5.6, 6.2, z), n, 0.0, 0.0)
+        let _ = w.mesh.vert(v3(5.6, 6.2, z), n, 1.0, 0.0)
+        let _ = w.mesh.vert(v3(0.0, 10.1, z), n, 0.5, 1.0)
+        w.mesh.tri(i, i + 1, i + 2)
+    }
+    w.mesh.set(mat4b(M_LAND, 5, 13, 2), 0xff58585c)
+    for s in 0..2 {
+        let sx: f32 = if s == 0 { 1.0 } else { -1.0 }
+        w.mesh.quad_uv(v3(sx * 7.4, 5.0, sx * 8.6), v3(sx * 7.4, 5.0, -sx * 8.6), v3(0.0, 10.4, -sx * 8.6), v3(0.0, 10.4, sx * 8.6), 0.0, 0.0, 17.2, 9.2)
+        w.mesh.quad_uv(v3(sx * 7.4, 4.85, -sx * 8.6), v3(sx * 7.4, 4.85, sx * 8.6), v3(0.0, 10.2, sx * 8.6), v3(0.0, 10.2, -sx * 8.6), 0.0, 0.0, 17.2, 9.2)
+    }
+    w.mesh.set(mat4b(M_GLOW, 26, 1, 0), rgba(1.0, 0.62, 0.26, 1.0))
+    for k in 0..3 {
+        let x = -3.4 + k.to_f32() * 3.4
+        w.mesh.aabb(v3(x - 0.55, 3.5, 6.58), v3(x + 0.55, 5.1, 6.64), ALL)
+        w.mesh.aabb(v3(x - 0.5, 0.6, 6.48), v3(x + 0.5, 1.8, 6.54), ALL)
+    }
+    w.mesh.turn(from, at, yaw)
+    w.solid(at, yaw, 12.0, 14.0, at.y + 9.0)
+    w.taken.push((at.x, at.z, 9.0))
+}
+
+/// Striped envelope, basket and burner.
+fn balloon(mut m: Mesh, lod: u32) {
+    let gores: u32 = 16
+    let nv: u32 = if lod == 0 { 14 } else { 7 }
+    for g in 0..gores {
+        m.set(mat4b(M_PAINT, 0, 0, 0), if g % 4 < 2 { rgba(0.66, 0.035, 0.035, 1.0) } else if g % 4 == 2 { rgba(0.92, 0.86, 0.74, 1.0) } else { rgba(0.80, 0.36, 0.05, 1.0) })
+        m.patch(4, nv, false, |u, v| {
+            let a = (g.to_f32() + u) / gores.to_f32() * TAU
+            let bulge = 1.0 + 0.045 * sinf(u * PI)
+            let t = v * PI
+            let r = sinf(t) * (1.0 + 0.10 * cosf(t)) * 7.6 * bulge
+            let y = if v < 0.5 { 12.0 - cosf(t) * 9.8 } else { 12.0 - cosf(t) * 7.8 }
+            v3(sinf(a) * fmax(r, 1.1), y, cosf(a) * fmax(r, 1.1))
+        })
+    }
+    m.tex(L_BARK, 20, 0xff80a8d0)
+    m.aabb(v3(-0.8, -1.4, -0.65), v3(0.8, -0.3, 0.65), ALL)
+    m.set(mat4b(M_PAINT, 0, 0, 0), 0xff202020)
+    for k in 0..4 {
+        let sx: f32 = if k % 2 == 0 { 0.75 } else { -0.75 }
+        let sz: f32 = if k < 2 { 0.6 } else { -0.6 }
+        m.tube(v3(sx, -0.3, sz), v3(sx * 1.4, 2.5, sz * 1.6), 0.02, 0.02, 4, false)
+    }
+}
+
+/// Grass standing along the verges, thickest where nobody drives.
+fn World.verges(mut w: World, t: Track, ven: Venue) {
+    if ven.street { return }
+    let n = t.p.len()
+    let step = fmax(1.0 / t.ds, 1.0).to_u64()
+    let i: u64 = 0
+    let desert = t.id == D_DOMINION
+    while i < n {
+        for s in 0..2u64 {
+            let sg: f32 = if s == 0 { 1.0 } else { -1.0 }
+            let run = t.wall[s][i] - t.half[i]
+            let tries = if desert { 1u32 } else { 2u32 }
+            for q in 0..tries {
+                let f = w.rng.f()
+                // Crowded against the barrier, sparse by the kerb.
+                let lat = t.half[i] + (if q == 0 { fmax(run - 0.25 - f * f * 5.0, 2.4) } else { run + 0.4 + f * 7.0 })
+                let bare = q == 0 && (t.tarmac[s][i] > 0.4 || t.gravel[s][i] > 0.3 && lat < t.wall[s][i] - 1.5)
+                if bare || run < 3.0 && q == 0 { continue }
+                let p = t.beside(i, sg * lat)
+                if q == 1 { p.y = w.ground_at(p.x, p.z) }
+                if !w.free(p.x, p.z, 0.2) { continue }
+                let kind = if desert && w.rng.f() < 0.30 { P_SCRUB } else if t.id == O_OLDWOOD && q == 1 && w.rng.f() < 0.5 { P_FERN } else { P_TUFT }
+                w.prop(kind, p, w.rng.range(0.0, TAU), w.rng.range(0.7, 1.35), w.rng.f())
+            }
+        }
+        i += step
+    }
+}
+
+/// What stands out above everything else at each circuit.
+fn World.landmarks(mut w: World, t: Track) {
+    let c = v3(w.gx + w.gn.to_f32() * w.gc * 0.5, 0.0, w.gz + w.gn.to_f32() * w.gc * 0.5)
+    let start = t.p[0]
+    let ahead = t.p[(620.0 / t.ds).to_u64() % t.p.len()]
+    if t.id == B_BASTION {
+        let k = w.spot(45.0, 150.0, 22.0, 0.05, start)
+        if k.y > -900.0 { w.church(k, atan2f(start.x - k.x, start.z - k.z), false) }
+        let f = w.spot(120.0, 380.0, 46.0, 0.55, ahead)
+        if f.y > -900.0 { w.castle(f, 0.7) }
+        let row = (w.gn * 3 / 10).to_f32() * w.gc + w.gz
+        let cx = w.coast[(w.gn * 3 / 10)]
+        w.mole(v3(cx - 6.0, 0.0, row), v3(cx + 210.0, 0.0, row + 120.0))
+    } else if t.id == L_LIONHEART {
+        let k = w.spot(110.0, 330.0, 46.0, 0.9, ahead)
+        if k.y > -900.0 { w.castle(k.add(v3(0.0, 1.0, 0.0)), 0.4) }
+        let v = w.spot(70.0, 260.0, 16.0, 0.0, start)
+        if v.y > -900.0 { w.church(v, 1.1, true) }
+        for q in 0..9 {
+            let a = q.to_f32() * 2.399
+            let r = 260.0 + q.to_f32() * 120.0
+            let x = ahead.x + sinf(a) * r
+            let z = ahead.z + cosf(a) * r
+            w.prop(P_BALLOON, v3(x, start.y + w.rng.range(55.0, 210.0), z), w.rng.range(0.0, TAU), w.rng.range(1.0, 1.35), w.rng.f())
+        }
+    } else if t.id == O_OBSIDIAN {
+        let row = w.gn / 2
+        let z = w.gz + row.to_f32() * w.gc
+        let sx = -w.coast[row]
+        let k = w.spot(26.0, 130.0, 24.0, 0.0, v3(sx, 0.0, z))
+        if k.y > -900.0 { w.wheel(k, 1.2) }
+        let r2 = w.gn / 5
+        let zz = w.gz + r2.to_f32() * w.gc
+        w.span(v3(-w.coast[r2] + 60.0, 0.0, zz), v3(-w.coast[r2] - 3400.0, 0.0, zz + 900.0))
+    } else if t.id == O_OLDWOOD {
+        let k = w.spot(40.0, 170.0, 13.0, 0.10, ahead)
+        if k.y > -900.0 { w.church(k, 0.6, true) }
+        for q in 0..3 {
+            w.open()
+            for _ in 0..5 {
+                let near = t.p[t.p.len() * (q * 2 + 1) / 6]
+                let h = w.spot(24.0, 150.0, 10.0, 0.02, near)
+                if h.y > -900.0 { w.chalet(h.add(v3(0.0, 0.6, 0.0)), atan2f(near.x - h.x, near.z - h.z)) }
+            }
+            w.close(true)
+        }
+        let a = v3(c.x - 420.0, 0.0, c.z + 80.0)
+        let best = w.spot(90.0, 300.0, 20.0, -0.4, ahead)
+        if best.y > -900.0 { a = best }
+        w.viaduct(v3(a.x - 130.0, 0.0, a.z - 60.0), v3(a.x + 130.0, 0.0, a.z + 60.0), a.y + 34.0)
+    } else {
+        let k = w.spot(55.0, 210.0, 34.0, 0.0, ahead)
+        if k.y > -900.0 { w.arch(k, atan2f(ahead.x - k.x, ahead.z - k.z), 1.25) }
+        let q = w.spot(70.0, 300.0, 26.0, 0.0, t.p[t.p.len() * 6 / 10])
+        if q.y > -900.0 { w.arch(q, 0.9, 0.85) }
+    }
+}

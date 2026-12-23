@@ -44,13 +44,13 @@ fn crown(mut m: Mesh, c: V3, rx: f32, ry: f32, n: u32, s: f32, seed: u32) {
     }
 }
 
-pub fn build_props(mut m: Mesh, mobile: bool) -> [Range; 48] {
-    let out: [Range; 48] = [Range {}; 48]
+pub fn build_props(mut m: Mesh, mobile: bool) -> [Range; 84] {
+    let out: [Range; 84] = [Range {}; 84]
     for lod in 0u32..3 {
         for k in 0u32..N_KINDS {
             let i = (lod * N_KINDS + k).to_u64()
             let first = m.mark()
-            if lod == 0 || k == P_OAK || k == P_PINE || k == P_POPLAR || k == P_YACHT || k == P_BUSH {
+            if lod == 0 || k == P_OAK || k == P_PINE || k == P_POPLAR || k == P_YACHT || k == P_BUSH || k >= P_MAPLE {
                 prop_mesh(mut m, k, if mobile && lod == 0 { 1 } else { lod })
                 out[i] = Range { first, count: m.mark() - first }
             } else {
@@ -86,6 +86,11 @@ fn bough(mut m: Mesh, o: V3, a: f32, len: f32, wide: f32, droop: f32, shade: f32
 fn paint(mut m: Mesh, r: f32, g: f32, b: f32) { m.set(mat4b(M_PAINT, 0, 0, 0), rgba(r, g, b, 1.0)) }
 
 fn prop_mesh(mut m: Mesh, kind: u32, lod: u32) {
+    if plant(mut m, kind, lod) { return }
+    if kind == P_BALLOON {
+        balloon(mut m, lod)
+        return
+    }
     let up = v3(0.0, 1.0, 0.0)
     if kind == P_PALM {
         m.tex(L_BARK, 20, 0xffc8c0b8)
@@ -123,39 +128,6 @@ fn prop_mesh(mut m: Mesh, kind: u32, lod: u32) {
                     m.tri(i, i + 1, i + 2)
                 }
             }
-        }
-        return
-    }
-    if kind == P_OAK {
-        // Twelve metres of broadleaf: a leaning trunk, forked limbs, and a crown made of lobes.
-        m.tex(L_BARK, 12, 0xff9aa0a4)
-        let seg: u32 = if lod == 0 { 10 } else { 5 }
-        m.tube(v3(0.0, -0.4, 0.0), v3(0.12, 2.6, 0.05), 0.42, 0.27, seg, false)
-        m.tube(v3(0.12, 2.6, 0.05), v3(0.0, 6.2, 0.2), 0.27, 0.12, seg, false)
-        let r = Rng { s: 41 }
-        for k in 0..7 {
-            let a = k.to_f32() * 2.4 + 0.4
-            let h = 4.6 + (k % 3).to_f32() * 1.7 + r.range(-0.3, 0.3)
-            let far: f32 = if k == 6 { 0.3 } else { r.range(1.7, 2.6) }
-            let c = v3(cosf(a) * far, if k == 6 { 9.4 } else { h }, sinf(a) * far)
-            if lod == 0 {
-                m.tex(L_BARK, 12, 0xff9aa0a4)
-                m.tube(v3(0.1, 2.3 + k.to_f32() * 0.35, 0.05), c, 0.13, 0.04, 6, false)
-            }
-            let n: u32 = match lod { 0 => 78, 1 => 22, _ => 6 }
-            let s: f32 = match lod { 0 => 0.62, 1 => 1.10, _ => 1.95 }
-            crown(mut m, c, if k == 6 { 1.9 } else { 2.0 }, 1.65, n, s, 50 + k.to_u32())
-        }
-        return
-    }
-    if kind == P_POPLAR {
-        m.tex(L_BARK, 12, 0xff9aa0a4)
-        m.tube(v3(0.0, -0.4, 0.0), v3(0.0, 9.0, 0.0), 0.24, 0.08, if lod == 0 { 8 } else { 4 }, false)
-        let n: u32 = match lod { 0 => 70, 1 => 22, _ => 6 }
-        let s: f32 = match lod { 0 => 0.50, 1 => 0.90, _ => 1.55 }
-        for k in 0..6 {
-            let y = 2.2 + k.to_f32() * 2.0
-            crown(mut m, v3(0.0, y, 0.0), 1.35 - absf(k.to_f32() - 2.0) * 0.17, 1.5, n, s, 70 + k.to_u32())
         }
         return
     }

@@ -8,7 +8,9 @@ pub struct Light { pub p: V3, pub c: V3, pub r: f32, pub roofed: bool = false }
 pub struct Prop { pub kind: u32, pub p: V3, pub yaw: f32, pub s: f32, pub v: f32 }
 /// A stretch of the mesh drawn as one.
 @derive(Copy)
-pub struct Chunk { pub first: u32, pub count: u32, pub lo: V3, pub hi: V3, pub near: bool }
+pub struct Chunk { pub first: u32, pub count: u32, pub lo: V3, pub hi: V3, pub near: bool,
+    /// Country beyond the mapped land, drawn at any distance.
+    pub wild: bool }
 /// Props that stand close together.
 @derive(Copy)
 pub struct Plot { pub lo: V3, pub hi: V3, pub p0: u32, pub p1: u32 }
@@ -29,10 +31,12 @@ pub const P_STAND: u32 = 12
 pub const P_BOAT: u32 = 13
 pub const P_POPLAR: u32 = 14
 pub const P_BLIMP: u32 = 15
-pub const N_KINDS: u32 = 16
+pub const N_KINDS: u32 = 28
 /// Distance at which each kind stops being drawn, and its bounding radius.
-pub const REACH: [f32; 16] = [900.0, 1100.0, 520.0, 150.0, 300.0, 1200.0, 420.0, 300.0, 520.0, 1400.0, 700.0, 600.0, 200.0, 700.0, 1100.0, 3000.0]
-pub const GIRTH: [f32; 16] = [9.0, 11.0, 7.0, 2.0, 5.0, 18.0, 2.0, 2.5, 7.0, 26.0, 8.0, 9.0, 3.0, 7.0, 13.0, 60.0]
+pub const REACH: [f32; 28] = [1100.0, 1300.0, 620.0, 150.0, 300.0, 1200.0, 420.0, 300.0, 520.0, 1400.0, 700.0, 600.0, 200.0, 700.0, 1300.0, 3000.0,
+    1300.0, 1000.0, 900.0, 1000.0, 1000.0, 520.0, 420.0, 52.0, 190.0, 60.0, 2600.0, 900.0]
+pub const GIRTH: [f32; 28] = [9.0, 11.0, 7.0, 2.0, 5.0, 18.0, 2.0, 2.5, 7.0, 26.0, 8.0, 9.0, 3.0, 7.0, 13.0, 60.0,
+    9.0, 9.0, 7.0, 8.0, 6.0, 4.0, 1.3, 0.8, 1.0, 1.0, 20.0, 20.0]
 
 pub struct World {
     pub mesh: Mesh
@@ -54,13 +58,14 @@ pub struct World {
     /// Roof heights on the same grid as the light field.
     pub roofs: Vec<f32>
     pub fenced: [Vec<bool>; 2]
+    pub coast: Vec<f32>
     pub tv: Vec<V3>
 }
 
 pub fn World.new() -> World {
     World {
         mesh: Mesh.new(), chunks: [], props: [], plots: [], lights: [], rng: Rng { s: 1 }, mark: 0, land: [], near: [], gn: 0, gc: 12.0, gx: 0.0, gz: 0.0,
-        taken: [], roofs: [], fenced: [[], []], tv: [],
+        taken: [], roofs: [], fenced: [[], []], coast: [], tv: [],
     }
 }
 
@@ -80,7 +85,7 @@ fn World.close(mut w: World, near: bool) {
         hi = v3(fmax(hi.x, p.x), fmax(hi.y, p.y), fmax(hi.z, p.z))
         q += 8
     }
-    w.chunks.push(Chunk { first: w.mark, count: to - w.mark, lo, hi, near })
+    w.chunks.push(Chunk { first: w.mark, count: to - w.mark, lo, hi, near, wild: false })
     w.mark = to
 }
 fn World.light(mut w: World, p: V3, col: V3, r: f32) { w.lights.push(Light { p, c: col, r }) }
@@ -202,6 +207,7 @@ fn World.survey(mut w: World, t: Track, ven: Venue) {
         }
         coast = ease_open(coast, 5.0)
     }
+    w.coast = coast.clone()
     w.land = Vec.with_capacity(w.gn * w.gn)
     w.near = Vec.with_capacity(w.gn * w.gn)
     for j in 0..w.gn {
@@ -238,24 +244,8 @@ fn World.survey(mut w: World, t: Track, ven: Venue) {
             let side: u64 = if r.x * t.n[bi].x + r.z * t.n[bi].z >= 0.0 { 0 } else { 1 }
             let gap = d - t.wall[side][bi]
             let y = sum / ws - 0.9 - sat(gap / 10.0) * 0.5
-            let u = x * 0.001 + 3.0
-            let v = z * 0.001 + 5.0
-            let roll = fbm(fract(u * 0.25), fract(v * 0.25), 4, 5, 900 + t.id) - 0.5
-            let big = fbm(fract(u * 0.125), fract(v * 0.125), 3, 4, 950 + t.id)
             let off = smooth(8.0, 240.0, gap)
-            if t.id == B_BASTION {
-                // Terraced slopes climb away from the water; the quay stays level.
-                let inland = coast[j] - x
-                y += off * (smooth(150.0, 800.0, inland) * (70.0 + 150.0 * big) + roll * 26.0 * smooth(200.0, 500.0, inland))
-            } else if t.id == L_LIONHEART {
-                y += off * roll * 16.0
-            } else if t.id == O_OLDWOOD {
-                y += off * (roll * 58.0 + (big - 0.42) * 70.0)
-            } else if t.id == D_DOMINION {
-                y += off * (roll * 9.0 - 1.0)
-            } else {
-                y = -0.12
-            }
+            if t.id == O_OBSIDIAN { y = -0.12 } else { y += off * wild(t.id, x, z, gap, if sea { coast[j] - x } else { 0.0 }) }
             if sea {
                 let out = x * sg - coast[j]
                 y = mix(y, -9.0, smooth(-3.0, 3.0, out))
@@ -449,7 +439,7 @@ fn World.wall_kind(w: World, t: Track, ven: Venue, i: u64, s: u64) -> u32 {
 fn World.terrain(mut w: World, t: Track, ven: Venue) {
     // An apron joins each barrier to the land behind it.
     let n = t.p.len()
-    let kind: u32 = match t.id { 0 => 2, 1 => 0, 2 => 3, 3 => 1, _ => 0 }
+    let kind: u32 = match t.id { 0 => 2, 1 => 0, 2 => 3, 3 => 1, _ => 4 }
     let a: u64 = 0
     while a < n {
         let b = if a + 24 + 8 > n { n } else { a + 24 }
@@ -528,6 +518,7 @@ fn World.terrain(mut w: World, t: Track, ven: Venue) {
         }
         bj += size
     }
+    if t.id != O_OBSIDIAN { w.horizon(t, kind) }
     if t.id == B_BASTION || t.id == O_OBSIDIAN {
         w.open()
         w.mesh.set(mat4b(M_SEA, 0, 0, 0), 0xffffffff)
@@ -544,7 +535,15 @@ fn World.terrain(mut w: World, t: Track, ven: Venue) {
                 }
             }
         }
+        // The same water out to the edge of sight.
+        for q in [(-13000.0f32, -13000.0f32, 13000.0f32, -2800.0f32), (-13000.0, 2800.0, 13000.0, 13000.0), (2800.0 , -2800.0, 13000.0, 2800.0), (-13000.0, -2800.0, -2800.0, 2800.0)] {
+            if t.id == B_BASTION || q.0 < 0.0 {
+                w.mesh.quad(v3(cx + q.0, y, cz + q.3), v3(cx + q.2, y, cz + q.3), v3(cx + q.2, y, cz + q.1), v3(cx + q.0, y, cz + q.1))
+            }
+        }
         w.close(false)
+        let last = w.chunks.len() - 1
+        w.chunks[last].wild = true
     }
 }
 

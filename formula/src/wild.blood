@@ -1,0 +1,268 @@
+/// The country each circuit stands in: how the land rises beyond the barriers, out to the horizon,
+/// and what it is made of. Limestone over a harbour, autumn farmland, wet mountains, red desert.
+namespace formula
+
+/// Fractal noise over the ground, features `size` metres across.
+fn roll2(x: f32, z: f32, size: f32, oct: u32, seed: u32) -> f32 {
+    let u = (x + 40000.0) / size
+    let v = (z + 40000.0) / size
+    let sum: f32 = 0.0
+    let amp: f32 = 0.5
+    let tot: f32 = 0.0
+    for o in 0..oct {
+        sum += amp * vnoise(u, v, 1000000, seed + o * 31)
+        tot += amp
+        amp *= 0.5
+        u *= 2.03
+        v *= 2.03
+    }
+    sum / tot
+}
+/// Sharp crests with worn flanks.
+fn crest(x: f32, z: f32, size: f32, oct: u32, seed: u32) -> f32 {
+    let u = (x + 40000.0) / size
+    let v = (z + 40000.0) / size
+    let sum: f32 = 0.0
+    let amp: f32 = 0.5
+    let keep: f32 = 1.0
+    for o in 0..oct {
+        let n = 1.0 - absf(vnoise(u, v, 1000000, seed + o * 31) * 2.0 - 1.0)
+        n = n * n * keep
+        keep = sat(n * 1.7)
+        sum += amp * n
+        amp *= 0.5
+        u *= 2.07
+        v *= 2.07
+    }
+    sum
+}
+
+/// One field of flat-topped rock: scattered buttes with sheer sides on a skirt of rubble.
+fn mesas(x: f32, z: f32, cell: f32, lo: f32, hi: f32, odds: f32, seed: u32, room: f32) -> f32 {
+    let cx = floorf(x / cell).to_i32()
+    let cz = floorf(z / cell).to_i32()
+    let top: f32 = 0.0
+    let wob = (roll2(x, z, 130.0, 4, seed + 5) - 0.5) * 0.75
+    for j in 0i32..3 {
+        for i in 0i32..3 {
+            let gx = cx + i - 1
+            let gz = cz + j - 1
+            let h = hash2i(gx, gz, seed)
+            if h01(h) < odds {
+                let px = (gx.to_f32() + 0.25 + 0.5 * h01(hash2i(gx, gz, seed + 1))) * cell
+                let pz = (gz.to_f32() + 0.25 + 0.5 * h01(hash2i(gx, gz, seed + 2))) * cell
+                let r = cell * (0.16 + 0.30 * h01(hash2i(gx, gz, seed + 3)))
+                let a = h01(hash2i(gx, gz, seed + 4)) * PI
+                let dx = (x - px) * cosf(a) + (z - pz) * sinf(a)
+                let dz = ((z - pz) * cosf(a) - (x - px) * sinf(a)) * 1.6
+                let t = 1.0 - (dx * dx + dz * dz).sqrt() / r + wob
+                t = fmin(t, room / r)
+                let tall = mix(lo, hi, h01(hash2i(gx, gz, seed + 6)))
+                // Rubble, then a sheer face, a ledge, and a second face.
+                let y = tall * (smooth(-0.50, 0.02, t) * 0.24 + smooth(0.0, 0.075, t) * 0.44 + smooth(0.14, 0.21, t) * 0.32)
+                top = fmax(top, y + smooth(0.2, 0.5, t) * 4.0 * wob)
+            }
+        }
+    }
+    top
+}
+
+/// Height added to the land at a point `gap` metres outside the barriers; `inland` is the way to the water.
+fn wild(id: u32, x: f32, z: f32, gap: f32, inland: f32) -> f32 {
+    if id == B_BASTION {
+        let big = roll2(x, z, 420.0, 3, 951)
+        let y = smooth(120.0, 760.0, inland) * (80.0 + 150.0 * big) + (roll2(x, z, 120.0, 4, 901) - 0.5) * 26.0 * smooth(200.0, 500.0, inland)
+        let up = smooth(420.0, 2300.0, inland)
+        return y + up * (160.0 + 900.0 * crest(x, z, 1500.0, 6, 77)) + smooth(200.0, 700.0, inland) * 60.0 * crest(x, z, 260.0, 4, 78)
+    }
+    if id == L_LIONHEART {
+        return (roll2(x, z, 160.0, 4, 902) - 0.5) * 14.0 + smooth(120.0, 1500.0, gap) * (roll2(x, z, 900.0, 4, 88) - 0.36) * 120.0 + smooth(2500.0, 7000.0, gap) * 190.0 * crest(x, z, 2600.0, 4, 89)
+    }
+    if id == O_OLDWOOD {
+        let y = (roll2(x, z, 160.0, 4, 903) - 0.5) * 50.0 + (roll2(x, z, 420.0, 3, 953) - 0.42) * 70.0
+        return y + smooth(150.0, 900.0, gap) * 230.0 * roll2(x, z, 700.0, 4, 98) + smooth(500.0, 3600.0, gap) * 1750.0 * crest(x, z, 2100.0, 7, 99)
+    }
+    // Desert: hardpan, low dunes, and red rock standing out of it.
+    let y = (roll2(x, z, 210.0, 3, 904) - 0.5) * 8.0 + smooth(60.0, 260.0, gap) * 7.0 * crest(x, z, 190.0, 2, 905)
+    y += mesas(x, z, 460.0, 42.0, 120.0, 0.62, 41, gap - 46.0)
+    if gap > 500.0 { y = fmax(y, mesas(x, z, 1500.0, 150.0, 420.0, 0.60, 43, gap - 700.0)) }
+    y
+}
+
+/// A ring of country from the edge of the mapped land to the skyline.
+fn World.horizon(mut w: World, t: Track, kind: u32) {
+    let half = (w.gn - 1).to_f32() * w.gc * 0.5
+    let cx = w.gx + half
+    let cz = w.gz + half
+    let base: f32 = 0.0
+    for q in 0..t.p.len() / 40 { base += t.p[q * 40].y }
+    base = base / (t.p.len() / 40).to_f32() - 1.4
+    let na: u32 = 384
+    let nr: u32 = 40
+    let reach = 11500.0 / half
+    let sea = t.id == B_BASTION
+    // Heights first, so that slopes are true across the joins.
+    let pts: Vec<V3> = Vec.with_capacity(((na + 1) * nr).to_u64())
+    for a in 0..na + 1 {
+        let an = (a % na).to_f32() / na.to_f32() * TAU
+        let sn = sinf(an)
+        let cs = cosf(an)
+        let sq_ = half * 0.9985 / fmax(absf(sn), absf(cs))
+        let ex = cx + sn * sq_
+        let ez = cz + cs * sq_
+        let edge = w.ground_at(ex, ez)
+        for k in 0..nr {
+            let u = k.to_f32() / (nr - 1).to_f32()
+            let grow = 1.0 + (reach - 1.0) * (0.14 * u + 0.86 * u * u * u)
+            // Square at the join, round at the skyline.
+            let r = mix(sq_, half * 1.15, smooth(0.0, 0.5, u)) * grow
+            let x = cx + sn * r
+            let z = cz + cs * r
+            let y = edge
+            if k > 0 {
+                let out = r - sq_
+                let inland: f32 = 0.0
+                if sea {
+                    let row = clampf((z - w.gz) / w.gc, 0.0, (w.gn - 1).to_f32())
+                    let past = fmax(absf(z - cz) - half, 0.0)
+                    let c = w.coast[row.to_u64()] + smooth(0.0, 900.0, past) * (roll2(3.0, z, 1100.0, 3, 61) - 0.40) * 1500.0
+                    inland = c - x
+                }
+                let far = base + wild(t.id, x, z, 330.0 + out, inland)
+                if sea { far = mix(-9.0, far, smooth(0.0, 46.0, inland)) }
+                y = mix(edge, far, smooth(0.0, 260.0, out))
+            }
+            pts.push(v3(x, y, z))
+        }
+    }
+    for s in 0u32..16 {
+        w.open()
+        w.mesh.set(mat4b(M_LAND, kind, t.id, 2), 0xffffffff)
+        let q0 = w.mesh.count()
+        let n = na / 16
+        for a in s * n..(s + 1) * n + 1 {
+            for k in 0..nr {
+                let at = (a * nr + k).to_u64()
+                let l = pts[(((a + na - 1) % na) * nr + k).to_u64()]
+                let r = pts[(((a + 1) % na) * nr + k).to_u64()]
+                let i = pts[if k > 0 { at - 1 } else { at }]
+                let o = pts[if k + 1 < nr { at + 1 } else { at }]
+                let nn = o.sub(i).cross(r.sub(l)).norm()
+                if nn.y < 0.0 { nn = nn.scale(-1.0) }
+                let _ = w.mesh.vert(pts[at], nn, 900.0, 0.0)
+            }
+        }
+        for a in 0..n {
+            for k in 0..nr - 1 {
+                let q = q0 + a * nr + k
+                w.mesh.tri(q, q + 1, q + nr + 1)
+                w.mesh.tri(q, q + nr + 1, q + nr)
+            }
+        }
+        w.close(false)
+        let last = w.chunks.len() - 1
+        w.chunks[last].wild = true
+    }
+}
+
+/// Mist, its ceiling, how it thins, and the strength of drifting cloud shadow.
+pub fn air_of(id: u32) -> [f32; 4] {
+    match id {
+        0 => [0.0, 0.0, 60.0, 0.35],
+        1 => [0.00022, 5.0, 22.0, 0.35],
+        2 => [0.0, 0.0, 60.0, 0.0],
+        3 => [0.00070, 40.0, 95.0, 0.0],
+        _ => [0.00012, 10.0, 60.0, 0.25],
+    }
+}
+fn tone(c: V3, r: f32, g: f32, b: f32) -> V3 { v3(c.x * r, c.y * g, c.z * b) }
+/// Contrast, saturation and exposure of the finished picture.
+pub fn grade_of(id: u32) -> [f32; 3] {
+    match id {
+        0 => [1.40, 1.38, 1.06],
+        1 => [1.42, 1.40, 1.22],
+        2 => [1.30, 1.28, 1.0],
+        3 => [1.40, 1.12, 1.10],
+        _ => [1.44, 1.26, 1.16],
+    }
+}
+/// Each place has its own light.
+pub fn mood(id: u32, was: Sky) -> Sky {
+    let s = was
+    if id == B_BASTION {
+        s.zen = tone(s.zen, 0.80, 0.98, 1.10)
+        s.hor = tone(s.hor, 1.02, 1.0, 0.96)
+    } else if id == L_LIONHEART {
+        s.zen = tone(s.zen, 0.95, 1.05, 1.02)
+        s.hor = tone(s.hor, 1.16, 1.10, 0.98)
+        s.keyc = tone(s.keyc, 1.45, 1.25, 1.0)
+    } else if id == O_OLDWOOD {
+        s.zen = tone(s.zen, 0.74, 0.84, 0.92)
+        s.hor = tone(s.hor, 0.78, 0.86, 0.92)
+    } else if id == D_DOMINION {
+        s.zen = tone(s.zen, 0.90, 1.0, 1.02)
+        s.hor = tone(s.hor, 1.05, 0.92, 0.94)
+        s.keyc = tone(s.keyc, 1.40, 1.22, 1.0)
+    }
+    s
+}
+
+/// Surfaces of open country. `vM.z` is the circuit, `vU.x` the distance from the barriers.
+pub const F_WILD: str = r#"
+float ridge2(vec2 p){float s=0.,a=.5;for(int i=0;i<4;i++){float n=1.-abs(vn(p)*2.-1.);s+=a*n*n;p=p*2.1+11.;a*=.5;}return s;}
+vec3 sandy(inout Mat m,vec3 p,vec3 N,float d,float gap){ // hardpan, ripples, pebbles and dry scrub
+ float nr=smoothstep(40.,5.,d),big=fb(p.xz*.012+3.),mid=fb(p.xz*.13);vec3 c=mix(vec3(.34,.125,.055),vec3(.47,.235,.120),smoothstep(.30,.72,big*.7+mid*.35));
+ vec4 a=texture(s0,vec3(p.xz*.29,10.)),t=texture(s1,vec3(p.xz*.29,10.));c*=.70+.62*a.g/max(.2,.42);
+ float w=vn(p.xz*vec2(.06,.05))*9.,rp=sin((p.x*.84+p.z*.54)*5.2+w+vn(p.xz*1.3)*2.2);float fr=smoothstep(.35,.6,big)*smoothstep(60.,10.,d);
+ m.n=normalize(N+vec3((t.x-.5)*.8+rp*.13*fr,0.,(.5-t.y)*.8+rp*.08*fr)*(.35+.65*nr));c*=1.+rp*.07*fr;
+ vec2 g=p.xz*1.9,i=floor(g),f=fract(g)-.5;vec3 h=h23(i);float st=smoothstep(.02,-.02,length(f-(h.xy-.5)*.5)-.06-.13*h.z*h.z)*step(.55,h.x*.6+big*.6)*smoothstep(70.,20.,d);c=mix(c,vec3(.23,.085,.045)*(.7+.7*h.y),st);m.n=normalize(m.n+vec3(f.x,0.,f.y)*2.2*st);
+ float cr=smoothstep(.60,.80,vn(p.xz*.32+9.)*.6+vn(p.xz*1.7)*.4);c=mix(c,vec3(.115,.105,.045)*(.7+.6*vn(p.xz*9.)),cr*.55*smoothstep(8.,40.,gap));
+ m.rough=.93;m.ao=t.a;return c;}
+vec3 strata(vec3 p,vec3 N,float d,inout vec3 n){ // red sandstone laid down in bands, streaked with desert varnish
+ float w=(fb(p.xz*.011)-.5)*16.+(vn(p.xz*.09)-.5)*2.2,y=p.y+w;float b=fb(vec2(y*.19,3.)),f=fb(vec2(y*1.35,9.));
+ vec3 c=mix(vec3(.30,.070,.034),vec3(.54,.205,.095),smoothstep(.28,.70,b));c=mix(c,vec3(.66,.40,.24),smoothstep(.66,.80,b)*.75);c*=.62+.75*f;
+ vec3 T=normalize(vec3(N.z,0.,-N.x)+1e-4);float al=dot(p,T);float cr=ridge2(vec2(al*.055,y*.012)),cr2=ridge2(vec2(al*.23,y*.05+4.));
+ c*=mix(1.,.40,smoothstep(.50,.78,cr))*mix(1.,.62,smoothstep(.52,.8,cr2)*smoothstep(900.,150.,d));c=mix(c,vec3(.075,.030,.024),smoothstep(.55,.85,vn(vec2(al*.16,y*.018+2.)))*.50);
+ float e=smoothstep(2500.,200.,d);n=normalize(N+T*((cr-.4)*1.5+(cr2-.4)*.9*e)+vec3(0.,(f-.5)*1.5*e,0.));return c;}
+vec3 stone_(vec3 p,vec3 N,float d,inout vec3 n,vec3 a,vec3 b){ // broken grey rock with faces and gullies
+ vec3 T=normalize(vec3(N.z,0.,-N.x)+1e-4);float al=dot(p,T);float r=ridge2(vec2(al*.021,p.y*.010)),r2=ridge2(vec2(al*.09+p.y*.03,p.y*.06)),f=fb(vec2(al,p.y)*.35);
+ vec3 c=mix(a,b,smoothstep(.25,.75,fb(p.xz*.004+p.y*.006)));c*=.55+.9*r2*.6+.35*f;c*=mix(1.,.5,smoothstep(.45,.8,r));n=normalize(N+T*((r-.4)*1.5+(r2-.4)*1.0)+vec3(0.,(f-.5)*.9+(r2-.4)*.8,0.));return c;}
+vec3 canopy(vec3 p,vec3 N,float d,inout vec3 n,vec3 a,vec3 b,float sz){ // a wood seen from far away: crowns, gaps, light catching the tops
+ vec2 q=p.xz/sz+vn(p.xz*.02)*2.,i=floor(q);float best=9.;vec2 bv=vec2(0);float id=0.;for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec2 g=i+vec2(x,y),o=h22(g);vec2 r=g+o-q;float l=dot(r,r);if(l<best){best=l;bv=r;id=h21(g+7.);}}
+ float k=1.-smoothstep(.0,.75,best),fa=smoothstep(3200.,500.,d);vec3 c=mix(a,b,id)*mix(.62,mix(.28,1.25,k),fa);c*=.75+.5*fb(p.xz*.006);n=normalize(N+vec3(-bv.x,.35,-bv.y)*1.1*fa);return c;}
+// Kinds 9 to 11 dress props: birch bark, cactus, boulders.
+void wild(inout Mat m,vec3 p,vec3 N,int v,vec2 uv,vec3 tint,out float gloss){
+ gloss=0.;float d=length(cam.xyz-p),st=1.-N.y;vec3 n=N;m.rough=.9;m.n=N;
+ if(v==4){
+  float cl=smoothstep(.13,.30,st+(vn(p.xz*.05)-.5)*.08);vec3 c=vec3(0);if(cl<1.){c=sandy(m,p,N,d,uv.x);n=m.n;}
+  if(cl>0.){vec3 q=N;vec3 r=strata(p,N,d,q);c=mix(c,r,cl);n=normalize(mix(n,q,cl));m.ao=mix(m.ao,1.,cl);}
+  m.alb=c;m.n=n;return;}
+ if(v==0){ // limestone and garrigue, villas on the lower slopes
+  float big=fb(p.xz*.006);vec3 r=stone_(p,N,d,n,vec3(.50,.45,.38),vec3(.36,.27,.19));float gr=smoothstep(.42,.16,st+(fb(p.xz*.03)-.5)*.30+smoothstep(420.,900.,p.y)*.22);
+  vec3 q=N;vec3 s=mix(vec3(.23,.19,.11),vec3(.115,.13,.055),smoothstep(.35,.65,fb(p.xz*.05+4.)));vec3 t=canopy(p,N,d,q,vec3(.040,.062,.024),vec3(.085,.105,.040),7.);s=mix(s,t,smoothstep(.40,.56,fb(p.xz*.013+9.)+.10-p.y*.0003));
+  m.alb=mix(r,s,gr);m.n=normalize(mix(n,q,gr));
+  if(p.y<330.&&p.y>6.&&d>260.){vec2 g=p.xz/vec2(19.,17.),i=floor(g),f=fract(g)-.5;vec3 h=h23(i);float on=step(h.x,.30*smoothstep(330.,60.,p.y)*smoothstep(.25,.6,big+.1));vec2 e=abs(f-(h.yz-.5)*.3);float b=step(max(e.x,e.y*1.25),.27)*on;vec3 w=mix(vec3(.66,.50,.34),vec3(.72,.60,.46),h.y);w=mix(w,vec3(.62,.36,.22),step(.72,h.z));m.alb=mix(m.alb,mix(w,vec3(.36,.115,.055),step(.45,fract(f.y*2.+h.z))),b);}
+  return;}
+ if(v==1){ // hedged fields, stubble and plough, woods on fire with autumn
+  vec2 q=p.xz*.0043+vec2(fb(p.xz*.0016),fb(p.xz*.0016+7.))*1.1;vec2 i=floor(q);float b1=9.,b2=9.;vec2 id=vec2(0);for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec2 g=i+vec2(x,y),o=h22(g);vec2 r=abs(g+o-q);float l=max(r.x,r.y);if(l<b1){b2=b1;b1=l;id=g;}else if(l<b2)b2=l;}
+  float k=h21(id+3.);vec3 c=k<.30?vec3(.36,.25,.095):k<.48?vec3(.17,.105,.062):k<.80?vec3(.115,.145,.038):vec3(.215,.20,.065);float ru=sin(dot(p.xz,vec2(cos(k*9.),sin(k*9.)))*.9);c*=.86+.20*fb(p.xz*.03)+.06*ru*smoothstep(1500.,200.,d);
+  float hd=smoothstep(.040,.018,b2-b1);vec3 nq=N;vec3 w=canopy(p,N,d,nq,vec3(.30,.085,.022),vec3(.36,.215,.040),10.);w=mix(w,canopy(p,N,d,nq,vec3(.085,.095,.030),vec3(.34,.050,.022),10.),smoothstep(.4,.6,vn(p.xz*.017)));
+  float wd=max(smoothstep(.50,.56,fb(p.xz*.0021+21.)),hd*.95);m.alb=mix(c,w,wd);m.n=normalize(mix(N,nq,wd));return;}
+ if(v==3){ // spruce to the tree line, then scree, then snow
+  float y=p.y+(fb(p.xz*.006)-.5)*260.;vec3 r=stone_(p,N,d,n,vec3(.20,.205,.215),vec3(.115,.115,.120));vec3 q=N;vec3 t=canopy(p,N,d,q,vec3(.013,.030,.018),vec3(.034,.056,.024),7.5);
+  float tr=smoothstep(980.,700.,y)*smoothstep(.62,.40,st+(vn(p.xz*.02)-.5)*.16);m.alb=mix(r,t,tr);m.n=normalize(mix(n,q,tr));
+  float sn=smoothstep(900.,1330.,y+(n.y-.6)*520.)*smoothstep(.52,.26,st+(fb(p.xz*.02)-.5)*.3);m.alb=mix(m.alb,vec3(.72,.76,.82),sn);m.rough=mix(m.rough,.6,sn);
+  if(tr>.4&&d<500.){m.alb*=.8+.4*fb(p.xz*.4);}return;}
+ if(v==9){float b=smoothstep(.55,.75,vn(vec2(atan(N.x,N.z)*3.,p.y*7.))*.6+vn(p.xz*3.+p.y*1.3)*.5);m.alb=mix(vec3(.62,.60,.55),vec3(.035,.030,.026),b);m.rough=.8;return;}
+ if(v==10){float a=atan(N.x,N.z)*7.;m.alb=mix(vec3(.050,.085,.034),vec3(.115,.150,.062),.5+.5*sin(a))*(.8+.4*vn(p.xz*6.+p.y*2.));m.n=normalize(N+cross(N,vec3(0,1,0))*cos(a)*.6);m.rough=.7;return;}
+ if(v==11){if(uScape==4)m.alb=strata(p,N,d,n);else{m.alb=stone_(p*6.,N,d,n,vec3(.30,.29,.27),vec3(.17,.165,.155));m.alb=mix(m.alb,vec3(.05,.075,.02),smoothstep(.45,.8,N.y+fb(p.xz*1.5)-.5)*(uScape==3?.9:.5));}m.n=n;return;}
+ if(v==12){ // barrel tiles of fired clay, each a little different
+  vec2 g=vec2(uv.x/.23,uv.y/.36);g.x+=.0;vec2 i=floor(g),f=fract(g);float w=max(fwidth(g.x),fwidth(g.y)),nr=smoothstep(.9,.25,w);float r=h21(i),hump=sin(f.x*PI);
+  vec3 c=mix(vec3(.42,.135,.060),vec3(.56,.235,.105),r);c=mix(c,vec3(.30,.115,.070),step(.86,fract(r*7.3)));c=mix(vec3(.47,.175,.080),c,nr);c*=mix(.82,.52+.55*hump,nr)*mix(1.,mix(.62,1.05,smoothstep(0.,.22,f.y)),nr);c*=.70+.5*fb(p.xz*.4);c=mix(c,vec3(.20,.18,.13),smoothstep(.55,.8,fb(p.xz*.9+7.))*.45);
+  vec3 T=normalize(cross(N,vec3(0,1,0))+1e-4);m.n=normalize(N-T*cos(f.x*PI)*.55*nr);m.alb=c*tint;m.rough=.82;return;}
+ if(v==13){ // slate or shingle
+  vec2 g=vec2(uv.x/.42,uv.y/.30);g.x+=.5*mod(floor(g.y),2.);vec2 i=floor(g),f=fract(g);float w=max(fwidth(g.x),fwidth(g.y)),nr=smoothstep(.9,.25,w);float r=h21(i);
+  m.alb=tint*tint*mix(1.,(.70+.6*r)*mix(.55,1.05,smoothstep(0.,.18,f.y))*mix(.7,1.,smoothstep(.0,.07,min(f.x,1.-f.x))),nr);m.alb*=.7+.5*fb(p.xz*.6+p.y*.2);m.n=normalize(N+vec3(r-.5,0.,fract(r*9.)-.5)*.14*nr);m.rough=.55;gloss=uWet*.3;return;}
+ m.alb=vec3(.10,.12,.05);
+}
+"#
