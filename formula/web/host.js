@@ -157,7 +157,8 @@
   let audio = null;
   const quiet = q.has('mute'), get = async (f) => { const r = await fetch(f); if (!r.ok) throw Error(f + ' ' + r.status); return r.arrayBuffer(); };
   const index = quiet ? null : get('audio/index.json').then((b) => JSON.parse(new TextDecoder().decode(b)));
-  const files = index && index.then((x) => x.clips.map((n) => n && get(`audio/${n}.mp3`).catch(() => null)));
+  // All the clips arrive as one file, cut up by the sizes in the index.
+  const files = index && Promise.all([index, get('audio/clips.bin')]).then(([x, b]) => { let at = 0; return x.sizes.map((n) => b.slice(at, at += n)); });
   if (files) files.catch(() => {});
   async function startAudio() {
     if (audio || quiet) return; audio = { state: 'starting' };
