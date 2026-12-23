@@ -21,9 +21,9 @@ const DRAWN: [str; 64] = [
     "36 M0 0L0 60M0 60L36 60M0 31L32 31M0 0L36 0", "35 M0 0L0 60M0 60L35 60M0 29L31 29",
     "43 M43 46Q43 60 27 60L16 60Q0 60 0 43L0 17Q0 0 16 0L27 0Q43 0 43 17L43 29M43 29L25 29", "43 M0 0L0 60M43 0L43 60M0 31L43 31", "13 M6 0L6 60",
     "34 M34 60L34 16Q34 0 18 0L16 0Q0 0 0 15", "44 M0 0L0 60M41 60L2 24M15 36L43 0", "34 M0 60L0 0M0 0L34 0",
-    "54 M0 0L0 60M2 60L27 17M52 60L27 17M54 0L54 60", "45 M0 0L0 60M2 60L43 0M45 0L45 60",
+    "54 M0 0L0 60M2 60L27 17L52 60M54 0L54 60", "45 M0 0L0 60M2 60L43 0M45 0L45 60",
     "44 M0 18Q0 0 17 0L27 0Q44 0 44 18L44 42Q44 60 27 60L17 60Q0 60 0 42L0 18", "41 M0 0L0 60M0 60L24 60Q41 60 41 43Q41 25 24 25L0 25",
-    "44 M0 18Q0 0 17 0L27 0Q44 0 44 18L44 42Q44 60 27 60L17 60Q0 60 0 42L0 18M27 17L44 0", "43 M0 0L0 60M0 60L25 60Q42 60 42 43Q42 26 25 26L0 26M23 26L42 0",
+    "44 M0 18Q0 0 17 0L27 0Q44 0 44 18L44 42Q44 60 27 60L17 60Q0 60 0 42L0 18M27 17L44 0", "43 M0 0L0 60M0 60L25 60Q42 60 42 43Q42 26 25 26L0 26M28 18L42 0",
     "42 M41 48Q40 60 26 60L16 60Q1 60 1 46Q1 34 15 31L27 29Q42 26 42 14Q42 0 26 0L16 0Q1 0 0 12", "41 M0 60L41 60M20 0L20 60",
     "43 M0 60L0 17Q0 0 16 0L27 0Q43 0 43 17L43 60", "45 M0 60L20 0M25 0L45 60", "66 M0 60L15 0M18 0L32 58M34 58L48 0M51 0L66 60",
     "44 M1 0L43 60M1 60L43 0", "44 M0 60L21 26M44 60L23 26M22 0L22 27", "40 M0 60L40 60M39 58L1 2M0 0L40 0",
@@ -95,7 +95,12 @@ fn drawn_path(g: u64) -> Vec<Seg> {
                         y = ny
                     }
                 }
-                if c == 'M' && out.len() > 0 { out[out.len() - 1].cb = true }
+                if c == 'M' && out.len() > start {
+                    // A path that comes back to where it began has no ends to square off.
+                    let ring = out[start].ax == x && out[start].ay == y
+                    out[out.len() - 1].cb = !ring
+                    out[start].ca = !ring
+                }
                 op = c
                 k = 0
             }
@@ -121,8 +126,9 @@ fn inked(path: [Seg], x: f32, y: f32, h: f32, w: f32) -> f32 {
         let t = (x - ax) * ux + (y - ay) * uy
         let p = absf((y - ay) * ux - (x - ax) * uy)
         let over = if s.bend { 0.0f32 } else { h }
-        let lo = if s.ca { -over } else { 0.0f32 }
-        let hi = if s.cb { l + over } else { l }
+        // Only an end where the pen lifts bounds the stroke; a joint is open so strokes merge solidly.
+        let lo = if s.ca { -over } else { -999.0f32 }
+        let hi = if s.cb { l + over } else { 999.0f32 }
         // Square ends where the pen lifts, round joints where strokes meet.
         let d = if t < 0.0 && !s.ca { (t * t + p * p).sqrt() - h } else if t > l && !s.cb { ((t - l) * (t - l) + p * p).sqrt() - h } else {
             let e = fmax(lo - t, t - hi)
@@ -151,6 +157,8 @@ pub fn build_type(mut g: Gfx, tex: u32, size: u32) {
                     if x < w + 9.0 {
                         // Diagonals are planed flat at the baseline and cap height.
                         let trim = if deep { -9.0 } else { fmax(-y, y - 60.0) }
+                        // M and N keep their diagonals inside their stems.
+                        if k == 45 || k == 46 { trim = fmax(trim, fmax(-x, x - w)) }
                         let a = fmax(inked(path, x, y, HEAVY * 0.5, w), trim)
                         let b = fmax(inked(path, x, y, BOOK * 0.5, w), trim)
                         let c = to_byte(sat(0.5 - a / 16.0)) | (to_byte(sat(0.5 - b / 16.0)) << 8) | 0xff000000

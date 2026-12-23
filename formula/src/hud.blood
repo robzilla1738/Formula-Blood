@@ -30,6 +30,12 @@ pub fn line(mut h: Vec<f32>, x0: f32, y0: f32, x1: f32, y1: f32, th: f32, c: V3,
 pub fn glow(mut h: Vec<f32>, cx: f32, cy: f32, r: f32, c: V3, a: f32) { quad12(mut h, cx - r, cy - r, r * 2.0, r * 2.0, c, a, 4.0, 0.0, 0.0, 0.0) }
 pub fn fade(mut h: Vec<f32>, x: f32, y: f32, w: f32, hh: f32, c: V3, a0: f32, a1: f32, across: bool) { quad12(mut h, x, y, w, hh, c, 1.0, 5.0, a0, a1, if across { 1.0 } else { 0.0 }) }
 
+/// The steering wheel, a faint outline turned by `turn` radians.
+pub fn helm(mut h: Vec<f32>, cx: f32, cy: f32, r: f32, c: V3, turn: f32, a: f32) {
+    let m = r * 1.16
+    quad12(mut h, cx - m, cy - m, m * 2.0, m * 2.0, c, a, 6.0, turn, 0.0, 0.0)
+}
+
 /// Text with cap height `size`; `y` is the top of the capitals. `align` 0 left, 0.5 centre, 1 right.
 /// `bold` above one half picks the heavy cut; below it the book cut, set wider.
 pub fn write(mut h: Vec<f32>, s: str, x: f32, y: f32, size: f32, c: V3, a: f32, align: f32, bold: f32, shear: f32) {

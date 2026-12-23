@@ -106,6 +106,12 @@ pub struct Game {
     pub stop_k: f32
     pub storm_t: f32
     pub near_t: f32
+    /// Seconds spent going nowhere.
+    pub stuck: f32
+    /// How much the player is really driving, 0 to 1. Help alone gets round; it does not win.
+    pub keen: f32
+    /// Draws the picture used when the page is shared.
+    pub poster: bool
 }
 
 pub fn Game.new(seed: u32, mobile: bool) -> Game {
@@ -114,7 +120,7 @@ pub fn Game.new(seed: u32, mobile: bool) -> Game {
         focus: V3 {}, sky: sky_indoor(), look: Look {}, t: 0.0, free: false, auto: false, mode: M_TITLE, clock: 0.0, rng: Rng { s: seed * 977 + 13 }, touch: mobile, pad: Pad {}, ids: [0.0; 6], stick: 0.0, stick_x: 0.0, turn: 0.0,
         team: 0, circuit: 0, session: S_PRIX, level: 1, assist: 0, built: 99, outlines: [], map: [], round: 0, points: [0; 20], grid_from: 10, best: [0; 5], dirty: false, gained: 0, record: false,
         view: 0, cam_yaw: 0.0, shake: 0.0, tv: 0, tv_t: 0.0, paused: false, puffs: [], skid_at: 0, trace: [], trace_best: [], trace_lap: 0, delta: 0.0, was_place: 0, was_lap: 0, was_lights: 0, was_gear: 0, was_best: 0.0, was_wing: false,
-        said: 0, note: "", note_t: 0.0, note_c: 0, cues: [], pass: [999.0; 20], pop_t: 0.0, hit_t: 0.0, was_gas: 0.0, boxed: false, talk_t: 0.0, talk_rank: 0, heard: 0.0, heard_in: 99, stop_k: -1.0, storm_t: -60.0, near_t: 0.0,
+        said: 0, note: "", note_t: 0.0, note_c: 0, cues: [], pass: [999.0; 20], pop_t: 0.0, hit_t: 0.0, was_gas: 0.0, boxed: false, talk_t: 0.0, talk_rank: 0, heard: 0.0, heard_in: 99, stop_k: -1.0, storm_t: -60.0, near_t: 0.0, stuck: 0.0, keen: 0.5, poster: false,
     }
 }
 
@@ -132,6 +138,14 @@ pub fn touch_button(k: u32, w: f32, h: f32, u: f32) -> (f32, f32, f32) {
         3 => (w - 72.0 * u, h - y0 - 240.0 * u, 36.0 * u), 4 => (w - 96.0 * u, 34.0 * u, 22.0 * u), _ => (w - 40.0 * u, 34.0 * u, 22.0 * u)
     }
 }
+
+/// Centre and radius of the steering wheel under the left thumb.
+pub fn wheel_at(w: f32, h: f32, u: f32) -> (f32, f32, f32) {
+    let r = 100.0 * u
+    (r + 34.0 * u, h - (if w > h { 104.0f32 } else { 150.0f32 }) * u, r)
+}
+/// How far the wheel turns on screen at full lock.
+pub const LOCK: f32 = 1.40
 
 pub fn Game.read_input(mut g: Game, a: [f32]) {
     let p = Pad {}
@@ -187,17 +201,24 @@ pub fn Game.read_input(mut g: Game, a: [f32]) {
                 p.ty = y
             }
             if g.mode == M_RACE && g.touch {
-                if x < w * 0.45 && y > h * 0.22 {
-                    if new_ || g.stick != id {
-                        g.stick = id
-                        g.stick_x = x
-                    }
+                // Touch the wheel, or anywhere near it, and that thumb owns it until it lifts.
+                let (cx, cy, r) = wheel_at(w, h, u)
+                if new_ && g.stick <= 0.0 && x < w * 0.47 && sq(x - cx) + sq((y - cy) * 0.85) < sq(r * 2.6) {
+                    g.stick = id
+                    g.stick_x = cx
+                }
+                if g.stick == id {
                     thumb = true
-                    let d = (g.stick_x - x) / (88.0 * u)
-                    p.steer = clampf(d * (0.45 + 0.55 * absf(d)), -1.0, 1.0)
+                    // Left of the hub turns left, right turns right, further turns more. The first few
+                    // millimetres do nothing and the next few are gentle, so a straight stays straight.
+                    let reach = r * 1.05
+                    let d = (g.stick_x - x) / reach
+                    let e = sat((absf(d) - 0.05) / 0.95)
+                    p.steer = signf(d) * (0.50 * e + 0.50 * e * e)
                     p.analog = true
-                    // The anchor trails the thumb so reversing direction is immediate.
-                    if absf(d) > 1.05 { g.stick_x = x + signf(d) * 88.0 * u * 1.05 }
+                    // Past full lock the centre is dragged along, so coming back works at once; it eases home when it can.
+                    if absf(d) > 1.12 { g.stick_x = clampf(x + signf(d) * reach * 1.12, cx - r * 0.7, cx + r * 0.7) } else if absf(d) < 0.8 { g.stick_x += (cx - g.stick_x) * 0.03 }
+                    continue
                 }
                 for b in 0u32..6 {
                     let q = touch_button(b, w, h, u)
@@ -432,6 +453,8 @@ pub fn Game.update(mut g: Game, dt: f32) {
         return
     }
     if g.mode == M_GRID {
+        // Nothing is shown until the sky has been painted.
+        if g.r.sky_left > 0 { g.clock = 0.0 }
         if g.clock > GRID_SHOW || g.clock > 0.5 && (g.pad.ok || g.pad.tx >= 0.0) {
             g.mode = M_RACE
             g.clock = 0.0
@@ -475,6 +498,20 @@ pub fn Game.update(mut g: Game, dt: f32) {
         g.race.cars[0].pit = 0
         g.r.cut = true
     }
+    // Nose against a wall, or bogged down far from the road: the marshals put the car back.
+    {
+        let d = g.race.cars[0]
+        let still = g.race.t > 3.0 && d.pit < 2 && absf(d.car.speed()) < (if absf(d.car.lat) > g.track.half[d.car.at] + 2.0 { 9.0f32 } else { 3.0f32 }) && g.pad.gas > 0.5 && !g.auto
+        g.stuck = if still { g.stuck + dt } else { fmax(g.stuck - dt * 2.0, 0.0) }
+        if g.stuck > 1.6 {
+            g.stuck = 0.0
+            let ahead = (d.car.at + (14.0 / g.track.ds).to_u64()) % g.track.p.len()
+            g.race.cars[0].car.place_on(g.track, ahead, 16.0)
+            g.r.cut = true
+            g.say("BACK ON THE TRACK. OFF YOU GO.", 1)
+            g.speak(CL_E_OFF, 3)
+        }
+    }
     if g.pad.pit && g.race.cars[0].pit < 2 && !g.race.solo {
         g.race.cars[0].pit = 1 - g.race.cars[0].pit
         g.say(if g.race.cars[0].pit == 1 { "BOX THIS LAP. TYRES ARE READY." } else { "STAY OUT. STAY OUT." }, 1)
@@ -511,24 +548,35 @@ fn Game.pedals(mut g: Game, dt: f32) -> Pedals {
     let c = d.car
     let p = g.pad
     // A key is all or nothing; hands are not.
-    if p.analog { g.turn = p.steer } else {
+    if g.touch && p.analog { g.turn = toward(g.turn, p.steer, dt * (if g.turn * (p.steer - g.turn) < 0.0 { 11.0f32 } else { 6.5f32 })) } else if p.analog { g.turn = p.steer } else {
         let away = g.turn * p.steer < 0.0 || p.steer == 0.0
         g.turn = toward(g.turn, p.steer, dt * (if away { 7.5f32 } else { 3.4f32 }))
     }
     let steer = c.hands(g.turn, g.race.wet)
     let out = Pedals { steer, gas: p.gas, brake: p.brake, boost: p.boost, wing: p.wing }
-    if g.assist < 2 && c.speed() > 3.0 {
-        let line = g.track.line[c.at]
-        let q = c.pilot(g.track, clampf(c.lat - line, -8.0, 8.0), 0.985, g.race.wet)
-        if q.brake > 0.10 && p.brake < 0.3 {
-            out.brake = fmax(p.brake, q.brake)
-            out.gas = 0.0
-        }
-        if g.assist == 0 {
-            let on = absf(c.lat) < g.track.half[c.at] + 2.0
-            if on { out.steer = mix(steer, q.steer, 0.62 * (1.0 - 0.60 * absf(g.turn))) }
-            if d.wing { out.wing = true }
-        }
+    if g.assist > 1 || c.speed() < 3.0 { return out }
+    let v = c.speed()
+    let half = g.track.half[c.at]
+    let away = c.lat - g.track.line[c.at]
+    g.keen = if absf(g.turn) > 0.08 { toward(g.keen, 1.0, dt * 1.4) } else { toward(g.keen, 0.0, dt * 0.10) }
+    // Help alone gets round. Steering, and being on the racing line, is what makes the car quick.
+    let pace = if g.assist == 0 { mix(0.89, 0.99, g.keen) * (1.0 - 0.035 * sat(absf(away) / 4.0)) } else { 0.985 }
+    // Full help reads the hands as where on the road to go, and finds the grip to get there.
+    let reach = (c.at + (clampf(3.6 + v * 0.235, 5.0, 30.0) / g.track.ds).to_u64()) % g.track.p.len()
+    let edge = fmax(g.track.half[reach] - 0.3, 2.0)
+    let want = clampf(g.track.line[reach] + away * 0.985 + g.turn * (2.6 + 1.6 * absf(g.turn)), -edge, edge)
+    let q = c.pilot(g.track, clampf(if g.assist == 0 { want - g.track.line[reach] } else { away }, -8.0, 8.0), pace, g.race.wet)
+    if q.brake > 0.10 && p.brake < 0.3 {
+        out.brake = fmax(p.brake, q.brake)
+        out.gas = 0.0
+    }
+    // The rear stepping out means too much throttle for the corner.
+    let tail = atan2f(c.v.dot(c.left()) - c.w * 1.6, fmax(v, 6.0))
+    out.gas *= 1.0 - 0.85 * sat((absf(tail) - 0.06) / 0.10)
+    if g.assist == 0 {
+        out.gas = fmin(out.gas, fmax(q.gas, 0.2))
+        if absf(c.lat) < half + 2.0 { out.steer = q.steer }
+        if d.wing { out.wing = true }
     }
     out
 }

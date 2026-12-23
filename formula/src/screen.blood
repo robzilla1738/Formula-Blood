@@ -456,16 +456,10 @@ fn Game.buttons(mut g: Game, w: f32, h: f32, u: f32) {
         }
         if k == 5 { for q in 0..2 { panel(mut g.r.hud, x - 7.0 * u + q.to_f32() * 9.0 * u, y - 8.0 * u, 5.0 * u, 16.0 * u, WHITE, 0.95, 0.0, 0.0) } }
     }
-    // Where the thumb is.
-    if g.stick > 0.0 || g.race.t < 5.0 {
-        let x = if g.stick > 0.0 { g.stick_x } else { 160.0 * u }
-        let y = h - (if h > w { 160.0f32 } else { 96.0f32 }) * u
-        panel(mut g.r.hud, x - 92.0 * u, y - 2.0 * u, 184.0 * u, 4.0 * u, WHITE, 0.28, 2.0 * u, 0.0)
-        let t = x - g.pad.steer * 88.0 * u
-        panel(mut g.r.hud, t - 24.0 * u, y - 24.0 * u, 48.0 * u, 48.0 * u, WHITE, 0.30, 24.0 * u, 0.0)
-        frame(mut g.r.hud, t - 24.0 * u, y - 24.0 * u, 48.0 * u, 48.0 * u, WHITE, 0.85, 24.0 * u, 0.0, 2.0 * u)
-        if g.stick <= 0.0 { write(mut g.r.hud, "SLIDE TO STEER", x, y + 36.0 * u, 9.0 * u, WHITE, 0.8, 0.5, 0.0, 0.0) }
-    }
+    // The wheel turns with the thumb on it, and stays out of the picture otherwise.
+    let (x, y, r) = wheel_at(w, h, u)
+    helm(mut g.r.hud, x, y, r, team_ink(g.team), -g.turn * LOCK, if g.stick > 0.0 { 0.78 } else { 0.40 })
+    if g.stick <= 0.0 && g.race.t < 8.0 { write(mut g.r.hud, "STEER", x, y - r * 0.70, 9.0 * u, WHITE, 0.45 + 0.30 * sinf(g.t * 4.0), 0.5, 1.0, 0.0) }
 }
 
 fn Game.draw_grid(mut g: Game, w: f32, h: f32, u: f32) {
@@ -537,6 +531,21 @@ fn Game.draw_title(mut g: Game, w: f32, h: f32, u: f32) {
     }
     let b = smooth(2.6, 3.4, e)
     write(mut g.r.hud, if g.touch { "TAP TO BEGIN" } else { "PRESS ENTER" }, mx, h - 74.0 * u, 15.0 * u, WHITE, b * (0.62 + 0.38 * sinf(g.t * 3.2)), 0.5, 1.0, 0.0)
+}
+
+/// The name across a still: what a shared link looks like.
+fn Game.draw_poster(mut g: Game, w: f32, h: f32) {
+    let k = h / 630.0
+    fade(mut g.r.hud, 0.0, h * 0.42, w, h * 0.58, INK, 0.0, 0.92, false)
+    fade(mut g.r.hud, 0.0, 0.0, w, h * 0.22, INK, 0.45, 0.0, false)
+    let size = 104.0 * k
+    let x = 58.0 * k
+    let y = h - 196.0 * k
+    let gap = 28.0 * k
+    write(mut g.r.hud, "FORMULA", x, y, size, WHITE, 1.0, 0.0, 1.0, 0.20)
+    write(mut g.r.hud, "BLOOD", x + wide_of("FORMULA", size, 1.0) + gap, y, size, RED, 1.0, 0.0, 1.0, 0.20)
+    panel(mut g.r.hud, x, y + size + 24.0 * k, 64.0 * k, 5.0 * k, RED, 1.0, 0.0, 0.0)
+    write(mut g.r.hud, "FIVE CIRCUITS. TWENTY CARS. PLAY IN YOUR BROWSER.", x + 84.0 * k, y + size + 17.0 * k, 21.0 * k, WHITE, 0.92, 0.0, 1.0, 0.0)
 }
 
 /// A caption in the corner of a film: who, for whom, and why they are on screen.
@@ -629,6 +638,7 @@ pub fn Game.interface(mut g: Game) {
     let w = g.r.w.to_f32()
     let h = g.r.h.to_f32()
     let u = unit(g.r.w, g.r.h)
+    if g.poster { g.draw_poster(w, h) }
     if g.free { return }
     match g.mode {
         0 => { g.draw_menu(w, h, u) }

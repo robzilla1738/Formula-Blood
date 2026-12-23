@@ -530,14 +530,20 @@ fn World.arch(mut w: World, at: V3, yaw: f32, s: f32) {
     w.open()
     let from = w.mesh.v.len()
     w.mesh.set(mat4b(M_LAND, 5, 11, 2), 0xffffffff)
-    w.mesh.patch(40, 20, false, |u, v| {
-        let a = mix(-0.12, 1.12, u) * PI
+    w.mesh.patch(110, 44, false, |u, v| {
+        // One leg stout, one worn thin; the span sags off centre and every bed of rock leaves a ledge.
+        let a = mix(-0.10, 1.10, u) * PI
         let ring = v * TAU
-        let c = v3(-cosf(a) * 21.0, sinf(a) * 19.0 - 1.0, sinf(a * 2.0) * 1.8)
+        let rise = fmax(sinf(a), -0.5)
+        let c = v3(-cosf(a) * 20.0 - 3.0 * rise, (if rise > 0.0 { std.f32.pow(rise, 0.70) } else { rise }) * (18.5 + 3.5 * cosf(a)) - 1.0, sinf(a * 2.0) * 2.6)
         let foot = absf(u - 0.5) * 2.0
-        let r = mix(3.6, 8.2, foot * foot * foot) * (0.80 + 0.45 * vnoise(u * 9.0 + 3.0, sinf(ring) * 1.2 + 5.0, 4096, 11) + 0.18 * vnoise(u * 27.0 + 3.0, cosf(ring) * 3.0 + 9.0, 4096, 12))
+        let stout: f32 = if u < 0.5 { 11.0 } else { 6.6 }
+        let y = c.y + cosf(ring) * 2.0
+        let bed = floorf(y * 0.62 + 0.7 * vnoise(u * 5.0, 2.0, 4096, 4))
+        let ledge = fract(sinf(bed * 12.9898) * 43758.547)
+        let r = mix(3.4, stout, foot * foot * foot) * (0.74 + 0.30 * ledge * (0.35 + 0.65 * foot) + 0.42 * vnoise(u * 11.0 + 3.0, sinf(ring) * 1.4 + 5.0, 4096, 11) + 0.24 * vnoise(u * 34.0 + 3.0, cosf(ring) * 3.4 + 9.0, 4096, 12))
         let out = v3(-cosf(a), sinf(a), 0.0)
-        c.mad(out, cosf(ring) * r).add(v3(0.0, 0.0, sinf(ring) * r * 0.85)).scale(s)
+        c.mad(out, cosf(ring) * r).add(v3(0.0, 0.0, sinf(ring) * r * 0.80)).scale(s)
     })
     w.mesh.turn(from, at, yaw)
     w.close(true)

@@ -28,7 +28,6 @@ Needs Blood 0.0.19 and LLVM 20 (`env.sh` sets the paths).
 
 ## Sound
 
-Every recording comes from ElevenLabs. `audio/generate.py` holds the prompts, `audio/master.py` picks, cleans and
-levels the takes into `audio/out/` and writes `src/clips.blood`. Engines are rev sweeps flattened to a constant
+Every recording comes from ElevenLabs; `audio/out/` holds the finished takes and `src/clips.blood` lists them. Engines are rev sweeps flattened to a constant
 pitch, then rebuilt in 30 ms grains at the exact revs by `src/audio.blood`, which also does distance, Doppler, the
 tunnel, the police radio and the limiter.

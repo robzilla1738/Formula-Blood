@@ -186,7 +186,7 @@ pub fn vm_debug(h: u64, a: [f32]) {
         // Send the player to the pits, now.
         g.race.cars[0].pit = 1
         g.race.cars[0].next = a[1].to_u32()
-    }
+    } else if code == 9 { g.poster = a[1] > 0.5 }
 }
 /// Runs the clock without drawing.
 fn Game.ahead(mut g: Game, secs: f32) {

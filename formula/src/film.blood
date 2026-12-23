@@ -190,7 +190,7 @@ fn Game.arrival_camera(mut g: Game, dt: f32) {
     let n0 = g.track.n[0]
     let h = drift(g.t, 0.02)
     g.r.indoor = false
-    g.look = Look {}
+    g.look = Look { fade: sat(1.15 - e * 1.7) }
     let cut: f32 = 0.0
     if e < CUT_1 {
         cut = e

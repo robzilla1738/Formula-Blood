@@ -1,3 +1,4 @@
 *.wasm
 dist/
 .blood/
+!release/*.wasm
