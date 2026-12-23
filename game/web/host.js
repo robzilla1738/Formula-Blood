@@ -25,16 +25,20 @@
   addEventListener('keydown', (ev) => { if (CODES.includes(ev.code)) { ev.preventDefault(); if (!ev.repeat) { keys.add(ev.code); pressed.add(ev.code); } wake(); } });
   addEventListener('keyup', (ev) => keys.delete(ev.code));
   addEventListener('blur', () => { keys.clear(); buttons = 0; });
-  canvas.addEventListener('mousedown', (ev) => { buttons |= 1 << ev.button; wake(); if (!touch && document.pointerLockElement !== canvas) { try { canvas.requestPointerLock()?.catch?.(() => {}); } catch {} } });
-  addEventListener('mouseup', (ev) => { buttons &= ~(1 << ev.button); });
-  addEventListener('mousemove', (ev) => { if (document.pointerLockElement === canvas || buttons) { mdx += ev.movementX; mdy += ev.movementY; } });
+  // Mouse presses travel the same path as touches.
+  let clicks = 0;
+  canvas.addEventListener('mousedown', (ev) => { buttons |= 1 << ev.button; wake(); if (ev.button === 0) touches.set('m', [ev.clientX / innerWidth, ev.clientY / innerHeight, 500 + clicks++ % 400]); });
+  addEventListener('mouseup', (ev) => { buttons &= ~(1 << ev.button); if (ev.button === 0) release('m'); });
+  addEventListener('mousemove', (ev) => { mdx += ev.movementX; mdy += ev.movementY; const t = touches.get('m'); if (t) { t[0] = ev.clientX / innerWidth; t[1] = ev.clientY / innerHeight; } });
   canvas.addEventListener('wheel', (ev) => { wheel += ev.deltaY; ev.preventDefault(); }, { passive: false });
   canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
+  // A press shorter than one frame still has to reach Blood once.
+  const ended = new Set(), release = (id) => { if (touches.has(id)) ended.add(id); };
   const onTouch = (ev) => {
     ev.preventDefault(); wake();
     for (const t of ev.changedTouches) {
-      if (ev.type === 'touchend' || ev.type === 'touchcancel') touches.delete(t.identifier);
-      else touches.set(t.identifier, [t.clientX / innerWidth, t.clientY / innerHeight]);
+      if (ev.type === 'touchend' || ev.type === 'touchcancel') release(t.identifier);
+      else { ended.delete(t.identifier); touches.set(t.identifier, [t.clientX / innerWidth, t.clientY / innerHeight, (t.identifier >>> 0) % 499]); }
     }
   };
   for (const n of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) canvas.addEventListener(n, onTouch, { passive: false });
@@ -168,6 +172,9 @@
   // ── frame loop ──
   let cap = 1 << 22, cmd = e.blood_alloc(cap, 16) >>> 0;
   const h = e.vm_open(Number(q.get('seed') || 7) >>> 0, touch ? 1 : 0);
+  // Winnings and cars survive a reload where the browser allows it.
+  const save = 'vermilion.1';
+  try { const v = JSON.parse(localStorage.getItem(save)); if (v && v.length === 4) { new Uint32Array(e.memory.buffer, inPtr, 4).set(v); e.vm_restore(h, inPtr, 4); } } catch {}
   const sndPtr = e.blood_alloc(128, 16) >>> 0;
   let last = performance.now(), trapped = false;
   function resize() {
@@ -181,11 +188,12 @@
     CODES.forEach((c, k) => { a[8 + k] = pressed.has(c) ? 2 : keys.has(c) ? 1 : 0; }); pressed.clear();
     const pad = navigator.getGamepads && [...navigator.getGamepads()].find(Boolean);
     if (pad) { a[30] = pad.axes[0]; a[31] = pad.axes[1]; a[32] = pad.axes[2]; a[33] = pad.axes[3]; a[34] = pad.buttons[7]?.value || 0; a[35] = pad.buttons[6]?.value || 0; let m = 0; pad.buttons.forEach((b, k) => { if (b.pressed) m |= 1 << k; }); a[36] = m; }
-    let k = 40; for (const [id, t] of touches) { if (k > 57) break; a[k++] = (id % 1000) + 1; a[k++] = t[0]; a[k++] = t[1]; }
+    let k = 40; for (const t of touches.values()) { if (k > 57) break; a[k++] = t[2] + 1; a[k++] = t[0]; a[k++] = t[1]; } for (const id of ended) touches.delete(id); ended.clear();
     let n = e.vm_step(h, inPtr, N_IN) >>> 0;
     if (n * 4 > cap) { e.blood_free(cmd, cap); cap = n * 5; cmd = e.blood_alloc(cap, 16) >>> 0; if (!cmd) fail('Out of memory.'); }
     n = e.vm_pull(h, cmd, cap >> 2) >>> 0;
     run(new Uint32Array(e.memory.buffer, cmd, n), new Float32Array(e.memory.buffer, cmd, n), n);
+    if (e.vm_save(h, inPtr, 4)) { try { localStorage.setItem(save, JSON.stringify([...new Uint32Array(e.memory.buffer, inPtr, 4)])); } catch {} }
     if (audio && audio.node) { e.vm_sound(h, sndPtr, 32); audio.node.port.postMessage(new Float32Array(e.memory.buffer, sndPtr, 32).slice()); }
   }
   window.vm = { e, h, frame, keys, pressed, touches, gl, canvas, audio: () => audio };

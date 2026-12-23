@@ -1,0 +1,457 @@
+/// Handling: a two-axle tyre model with weight transfer, a friction circle and gears, tuned so
+/// that a car can be thrown sideways and caught again.
+namespace vermilion
+
+@derive(Copy)
+pub struct Car {
+    pub p: V3, pub yaw: f32, pub v: V3, pub w: f32,
+    // Controls.
+    pub in_steer: f32, pub gas: f32, pub brake: f32, pub hand: f32, pub boost: bool,
+    // Drivetrain and tyres.
+    pub steer: f32, pub gear: u32, pub rpm: f32, pub cut: f32, pub spin: f32, pub slide: f32, pub nos: f32,
+    pub slip_f: f32, pub slip_r: f32, pub load: f32, pub ax: f32, pub ay: f32,
+    // Body on its springs.
+    pub roll: f32, pub roll_v: f32, pub pitch: f32, pub pitch_v: f32, pub heave: f32, pub heave_v: f32,
+    pub model: u32, pub color: u32, pub livery: u32, pub dents: u32, pub seed: f32,
+    // Race bookkeeping.
+    pub at: u64, pub lap: i32, pub place: u32, pub done: f32, pub best: f32, pub lap_t: f32, pub stuck: f32,
+    pub lane: f32, pub skill: f32, pub role: u32, pub hit: f32, pub scrape: f32, pub air: f32, pub grip: f32, pub power: f32,
+}
+
+pub const R_RACER: u32 = 0
+pub const R_TRAFFIC: u32 = 1
+pub const R_COP: u32 = 2
+
+pub fn Car.new(model: u32, color: u32, p: V3, yaw: f32) -> Car {
+    Car {
+        p, yaw, v: v3(0.0, 0.0, 0.0), w: 0.0, in_steer: 0.0, gas: 0.0, brake: 0.0, hand: 0.0, boost: false,
+        steer: 0.0, gear: 1, rpm: 0.15, cut: 0.0, spin: 0.0, slide: 0.0, nos: 0.6, slip_f: 0.0, slip_r: 0.0, load: 0.5, ax: 0.0, ay: 0.0,
+        roll: 0.0, roll_v: 0.0, pitch: 0.0, pitch_v: 0.0, heave: 0.0, heave_v: 0.0,
+        model, color, livery: 0, dents: 0, seed: fract(p.x * 0.37 + p.z * 0.11 + color.to_f32() * 0.001),
+        at: 0, lap: 0, place: 1, done: 0.0, best: 0.0, lap_t: 0.0, stuck: 0.0, lane: 0.0, skill: 1.0, role: R_RACER, hit: 0.0, scrape: 0.0, air: 0.0,
+        grip: 1.0, power: 1.0,
+    }
+}
+
+pub fn Car.fwd(c: Car) -> V3 { v3(sinf(c.yaw), 0.0, cosf(c.yaw)) }
+pub fn Car.left(c: Car) -> V3 { v3(cosf(c.yaw), 0.0, -sinf(c.yaw)) }
+pub fn Car.speed(c: Car) -> f32 { (c.v.x * c.v.x + c.v.z * c.v.z).sqrt() }
+
+/// Road speed at the red line in a gear.
+fn gear_top(s: Spec, g: u32) -> f32 {
+    let k = (g.to_f32() - 1.0) / (s.gears - 1.0)
+    s.top * (0.20 + 0.84 * std.f32.pow(k, 1.12))
+}
+
+fn tyre(a: f32) -> f32 { sinf(1.45 * atan2f(a * 12.0, 1.0)) }
+
+pub fn Car.step(mut c: Car, dt: f32, wet: f32) {
+    let s = spec_of(c.model)
+    let f = c.fwd()
+    let l = c.left()
+    let vf = c.v.dot(f)
+    let vl = c.v.dot(l)
+    let speed = c.speed()
+    let half = s.wb * 0.5
+    let mu = s.grip * c.grip * 1.42 * (1.0 - 0.13 * wet)
+
+    // Steering narrows with speed; in a slide the front wheels follow the car's true direction.
+    let beta = if vf > 2.0 { atan2f(vl, vf) } else { 0.0f32 }
+    let lock = 0.58 / (1.0 + sq(speed / 17.0)) + 0.050
+    let want = c.in_steer * lock * (1.0 + c.slide * 0.9) + clampf(beta * (0.72 + 0.2 * c.slide), -0.62, 0.62) * smooth(4.0, 12.0, speed)
+    c.steer = damp(c.steer, clampf(want, -0.68, 0.68), 13.0, dt)
+    let dl = c.steer
+
+    // Axle loads.
+    let down = s.mass * 0.00105 * speed * speed
+    let n = s.mass * 9.81 + down
+    let shift = clampf(c.ax * s.mass * 0.48 / s.wb, -n * 0.32, n * 0.32)
+    let nf = n * 0.5 - shift
+    let nr = n * 0.5 + shift
+
+    // Engine, gearbox, nitrous.
+    let g_top = gear_top(s, c.gear)
+    c.rpm = damp(c.rpm, clampf(fmax(absf(vf) / g_top, if c.gas > 0.1 && speed < 6.0 { 0.42 + 0.3 * c.gas } else { 0.13 }), 0.0, 1.02), 16.0, dt)
+    if c.cut > 0.0 {
+        c.cut -= dt
+    } else if vf > g_top * 0.965 && c.gear < s.gears.to_u32() {
+        c.gear += 1
+        c.cut = 0.13
+    } else if c.gear > 1 && vf < gear_top(s, c.gear - 1) * 0.70 {
+        c.gear -= 1
+        c.cut = 0.07
+    }
+    let nitro = c.boost && c.nos > 0.0 && vf > 3.0
+    if nitro { c.nos = fmax(c.nos - dt * 0.24, 0.0) }
+    let torque = 0.62 + 0.38 * sinf(clampf(c.rpm, 0.0, 1.0) * 2.5)
+    let drive: f32 = 0.0
+    if c.gas > 0.0 && c.cut <= 0.0 {
+        let pow = s.power * c.power * torque * (if nitro { 1.75f32 } else { 1.0f32 })
+        drive = c.gas * fmin(pow / fmax(absf(vf), 7.0), mu * (nr * 0.88 + nf * 0.22))
+    }
+    let brake = c.brake * 1.08 * mu * n
+    if vf < 0.8 && c.brake > 0.1 && c.gas < 0.1 {
+        brake = 0.0
+        drive = if vf > -11.0 { -c.brake * s.mass * 5.5 } else { 0.0f32 }
+    }
+    let top = s.top * (if nitro { 1.13f32 } else { 1.0f32 })
+    let drag = s.power * c.power / (top * top * top) * speed * speed * 0.92 + 0.013 * n * sat(speed)
+
+    // Breaking the rear loose: handbrake, a stab of brake while turning, or keeping your foot in.
+    if c.hand > 0.3 && speed > 6.0 {
+        c.slide = fmin(c.slide + dt * 5.0, 1.0)
+    } else if c.brake > 0.35 && absf(c.in_steer) > 0.55 && speed > 15.0 {
+        c.slide = fmin(c.slide + dt * 2.6, 0.85)
+    } else if c.slide > 0.15 && absf(beta) > 0.13 && c.gas > 0.5 && speed > 11.0 {
+        c.slide = fmax(c.slide - dt * 0.28, 0.0)
+    } else {
+        c.slide = fmax(c.slide - dt * 2.0, 0.0)
+    }
+    let mr = mu * (1.0 - 0.50 * c.slide)
+    let mf = mu * (1.0 + 0.05 * c.slide)
+
+    let den = fmax(absf(vf), 3.5)
+    let af = atan2f(vl + c.w * half, den) - dl * signf(vf)
+    let ar = atan2f(vl - c.w * half, den)
+    c.slip_f = af
+    c.slip_r = ar
+    let hold = c.hand * 0.42 * mr * nr * sat(absf(vf))
+    let used = clampf((absf(drive) * 0.8 + hold + brake * 0.45) / (mr * nr + 1.0), 0.0, 0.9)
+    let usedf = clampf(brake * 0.55 / (mf * nf + 1.0), 0.0, 0.88)
+    let calm = smooth(0.4, 3.5, speed)
+    let fyf = -mf * nf * tyre(af) * (1.0 - usedf * usedf).sqrt() * calm
+    let fyr = -mr * nr * tyre(ar) * (1.0 - used * used * 0.75).sqrt() * calm
+
+    let fx = drive - (brake + hold + drag) * (if absf(vf) < 0.3 { vf / 0.3 } else { signf(vf) }) - fyf * sinf(dl) * 0.6
+    let fy = fyf * cosf(dl) + fyr
+    let ax = fx / s.mass
+    let ay = fy / s.mass
+    c.v = c.v.mad(f, ax * dt).mad(l, ay * dt)
+    // A held drift keeps most of its speed.
+    if c.slide > 0.2 && absf(beta) > 0.1 && c.gas > 0.3 && speed > 8.0 {
+        c.v = c.v.mad(c.v.scale(1.0 / speed), absf(fy / s.mass * sinf(beta)) * 0.72 * dt)
+    }
+    let iz = s.mass * 1.55
+    c.w += (half * fyf * cosf(dl) - half * fyr) / iz * dt
+    c.w *= expf(-dt * (0.9 + 0.8 * c.slide))
+    // Past sixty degrees the car is gently caught rather than spun.
+    if absf(beta) > 0.80 && vf > 4.0 { c.w += beta * 5.0 * dt }
+    if speed < 4.0 {
+        let k = 1.0 - speed / 4.0
+        c.v = c.v.mad(l, -vl * sat(9.0 * dt * k))
+        c.w = mix(c.w, vf * std.f32.tan(dl) / s.wb, sat(12.0 * dt * k))
+    }
+    c.yaw = wrap_pi(c.yaw + c.w * dt)
+    c.p = c.p.mad(c.v, dt)
+    c.ax = damp(c.ax, ax, 9.0, dt)
+    c.ay = damp(c.ay, ay, 9.0, dt)
+    if c.hand < 0.3 || speed < 3.0 { c.spin += vf / s.wr * dt }
+    if c.spin > 628.0 || c.spin < -628.0 { c.spin = 0.0 }
+
+    // Drifting and slipstream-free cruising refill the bottle.
+    if absf(beta) > 0.2 && speed > 12.0 { c.nos = fmin(c.nos + dt * 0.13 * sat(absf(beta) * 1.6), 1.0) }
+    if !nitro { c.nos = fmin(c.nos + dt * 0.012, 1.0) }
+
+    c.roll_v += ((clampf(c.ay * 0.0050, -0.085, 0.085) - c.roll) * 130.0 - c.roll_v * 12.0) * dt
+    c.roll += c.roll_v * dt
+    c.pitch_v += ((clampf(c.ax * 0.0030, -0.05, 0.045) - c.pitch) * 120.0 - c.pitch_v * 11.0) * dt
+    c.pitch += c.pitch_v * dt
+    // Kerbs and paving joints come up through the springs.
+    let bump = curb_at(c.p) + (vnoise(c.p.x * 0.45, c.p.z * 0.45, 64, 3) - 0.5) * 0.022 * sat(speed * 0.05)
+    c.heave_v += ((bump - c.heave) * 420.0 - c.heave_v * 26.0) * dt
+    c.heave += c.heave_v * dt
+    c.hit = fmax(c.hit - dt * 3.0, 0.0)
+    c.scrape = fmax(c.scrape - dt * 5.0, 0.0)
+}
+
+/// Height of the ground under a point: pavements stand a kerb above the road.
+pub fn curb_at(p: V3) -> f32 {
+    if p.x < -RW - 2.0 || p.x > X_MAX + RW + 2.0 { return 0.0 }
+    let dx = absf(p.x - floorf(p.x / PX + 0.5) * PX)
+    let dz = absf(p.z - floorf(p.z / PZ + 0.5) * PZ)
+    let e = fmin(dx, dz) - RW
+    if dx < RW + 3.0 && dz < RW + 3.0 { return 0.0 }
+    CURB * sat(e * 2.5 + 0.5)
+}
+
+pub fn Car.matrix(c: Car) -> M4 {
+    let f = c.fwd()
+    let l = c.left()
+    let up = v3(0.0, 1.0, 0.0)
+    let z = f.scale(cosf(c.pitch)).mad(up, sinf(c.pitch))
+    let x = l.scale(cosf(c.roll)).mad(up, sinf(c.roll))
+    let y = z.cross(x).norm()
+    M4.basis(y.cross(z), y, z, v3(c.p.x, c.p.y + c.heave, c.p.z))
+}
+
+/// Marks bodywork near an impact: four six-bit values for front, back, left, right.
+pub fn Car.dent(mut c: Car, n: V3, amount: f32) {
+    let f = -n.dot(c.fwd())
+    let l = -n.dot(c.left())
+    let slot: u32 = if absf(f) > absf(l) { if f > 0.0 { 0 } else { 1 } } else { if l > 0.0 { 2 } else { 3 } }
+    let now = (c.dents >> (slot * 6)) & 63
+    let next = fmin(now.to_f32() + amount * 63.0, 63.0).to_u32()
+    c.dents = (c.dents & (0xffffff ^ (63u32 << (slot * 6)))) | (next << (slot * 6))
+}
+
+/// Resolves one of the car's three circles against a contact with normal `n` and depth `d`.
+/// Returns the closing speed.
+fn Car.contact(mut c: Car, o: f32, n: V3, d: f32) -> f32 {
+    let s = spec_of(c.model)
+    c.p = c.p.mad(n, d)
+    let l = c.left()
+    let v = c.v.mad(l, c.w * o)
+    let vn = v.dot(n)
+    if vn >= 0.0 { return 0.0 }
+    let iz = s.mass * 1.55
+    let ln = l.dot(n)
+    let j = -1.22 * vn / (1.0 / s.mass + o * o * ln * ln / iz)
+    c.v = c.v.mad(n, j / s.mass)
+    c.w += clampf(o * ln * j / iz, -2.2, 2.2)
+    // Glancing blows slide along; the wall only takes a little speed.
+    let t = c.v.sub(n.scale(c.v.dot(n)))
+    c.v = c.v.mad(t, -clampf(0.0035 * absf(vn), 0.0, 0.16))
+    c.w = clampf(c.w, -3.5, 3.5)
+    -vn
+}
+
+fn Car.spot(c: Car, k: u64) -> (f32, V3, f32) {
+    let s = spec_of(c.model)
+    let r = s.hw + 0.04
+    let o = (k.to_f32() - 1.0) * (s.len - r + 0.05)
+    (o, c.p.mad(c.fwd(), o), r)
+}
+
+/// Uniform buckets over the static colliders near the road.
+pub struct Solids { pub head: Vec<u32>, pub next: Vec<u32>, pub boxes: Vec<u32>, pub phead: Vec<u32>, pub pnext: Vec<u32> }
+const SC: f32 = 16.0
+const SX: i32 = 84
+const SZ: i32 = 40
+const NIL: u32 = 0xffffffff
+
+pub fn solids(city: City) -> Solids {
+    let s = Solids { head: Vec.filled<u32>(3360, NIL), next: [], boxes: [], phead: Vec.filled<u32>(3360, NIL), pnext: Vec.filled<u32>(city.props.len(), NIL) }
+    for k in 0..city.boxes.len() {
+        let b = city.boxes[k]
+        let i0 = cell_of(b.x0 - 2.0, HOX, SX)
+        let i1 = cell_of(b.x1 + 2.0, HOX, SX)
+        let j0 = cell_of(b.z0 - 2.0, HOZ, SZ)
+        let j1 = cell_of(b.z1 + 2.0, HOZ, SZ)
+        for j in j0..j1 + 1 {
+            for i in i0..i1 + 1 {
+                let c = (j * SX + i).to_u64()
+                s.next.push(s.head[c])
+                s.boxes.push(k.to_u32())
+                s.head[c] = (s.next.len() - 1).to_u32()
+            }
+        }
+    }
+    for k in 0..city.props.len() {
+        let p = city.props[k].p
+        let c = (cell_of(p.z, HOZ, SZ) * SX + cell_of(p.x, HOX, SX)).to_u64()
+        s.pnext[k] = s.phead[c]
+        s.phead[c] = k.to_u32()
+    }
+    s
+}
+fn cell_of(x: f32, o: f32, n: i32) -> i32 {
+    let k = floorf((x - o) / SC).to_i32()
+    if k < 0 { 0 } else if k >= n { n - 1 } else { k }
+}
+
+@derive(Copy)
+pub struct Knock { pub prop: u32, pub v: V3 }
+
+/// Pushes a car out of walls, posts and the ring's barriers. Returns the hardest hit and its place;
+/// light street furniture that was struck is reported in `loose`.
+pub fn Car.collide(mut c: Car, city: City, s: Solids, t: Track, mut loose: Vec<Knock>) -> (f32, V3, V3) {
+    let worst: f32 = 0.0
+    let where_ = c.p
+    let nn = v3(0.0, 0.0, 0.0)
+    for k in 0..3 {
+        let sp = c.spot(k)
+        let o = sp.0
+        let q = sp.1
+        let r = sp.2
+        let cell = (cell_of(q.z, HOZ, SZ) * SX + cell_of(q.x, HOX, SX)).to_u64()
+        let e = s.head[cell]
+        while e != NIL {
+            let b = city.boxes[s.boxes[e.to_u64()].to_u64()]
+            let nx = clampf(q.x, b.x0, b.x1)
+            let nz = clampf(q.z, b.z0, b.z1)
+            let dx = q.x - nx
+            let dz = q.z - nz
+            let d2 = dx * dx + dz * dz
+            if d2 < r * r {
+                let n = v3(0.0, 0.0, 0.0)
+                let depth: f32 = 0.0
+                if d2 > 0.00001 {
+                    let d = d2.sqrt()
+                    n = v3(dx / d, 0.0, dz / d)
+                    depth = r - d
+                } else {
+                    let m0 = q.x - b.x0
+                    let m1 = b.x1 - q.x
+                    let m2 = q.z - b.z0
+                    let m3 = b.z1 - q.z
+                    let m = fmin(fmin(m0, m1), fmin(m2, m3))
+                    n = if m == m0 { v3(-1.0, 0.0, 0.0) } else if m == m1 { v3(1.0, 0.0, 0.0) } else if m == m2 { v3(0.0, 0.0, -1.0) } else { v3(0.0, 0.0, 1.0) }
+                    depth = m + r
+                }
+                let j = c.contact(o, n, depth)
+                c.scrape = 1.0
+                if j >= worst {
+                    worst = j
+                    where_ = q.mad(n, -r)
+                    nn = n
+                }
+                q = c.spot(k).1
+            }
+            e = s.next[e.to_u64()]
+        }
+        // Posts, trees and street furniture.
+        let pc = s.phead[cell]
+        while pc != NIL {
+            let p = city.props[pc.to_u64()]
+            let pr: f32 = match p.kind { 0 => 0.16, 1 => 0.26, 2 => 0.24, 3 => 0.2, 4 => 0.16, 5 => 0.3, 6 => 0.5, 7 => 0.5, 8 => 0.9, 10 => 0.0, 15 => 0.2, _ => 0.0 }
+            if pr > 0.0 && p.s > 0.0 {
+                let dx = q.x - p.p.x
+                let dz = q.z - p.p.z
+                let d2 = dx * dx + dz * dz
+                if d2 < (r + pr) * (r + pr) && d2 > 0.0001 {
+                    let d = d2.sqrt()
+                    let n = v3(dx / d, 0.0, dz / d)
+                    let fixed = p.kind == P_PALM || p.kind == P_TREE || p.kind == P_SIGNAL
+                    if fixed || c.speed() < 5.0 && p.kind != P_CONE {
+                        let j = c.contact(o, n, r + pr - d)
+                        if j > worst {
+                            worst = j
+                            where_ = p.p
+                            nn = n
+                        }
+                    } else {
+                        loose.push(Knock { prop: pc, v: c.v })
+                        if p.kind != P_CONE { c.v = c.v.scale(0.93) }
+                    }
+                }
+            }
+            pc = s.pnext[pc.to_u64()]
+        }
+        // The ring's concrete barriers are followed analytically.
+        let i = c.at % t.p.len()
+        if t.ring[i] && (q.x > X_MAX + 14.0 || q.x < -14.0) {
+            let near = t.find(q, c.at)
+            let lat = q.sub(t.p[near]).dot(t.n[near])
+            let lim = 8.0 - r
+            if absf(lat) > lim {
+                let n = t.n[near].scale(-signf(lat))
+                let j = c.contact(o, n, fmin(absf(lat) - lim, 2.0))
+                c.scrape = 1.0
+                if j >= worst {
+                    worst = j
+                    where_ = q.mad(n, -r)
+                    nn = n
+                }
+            }
+        }
+    }
+    (worst, where_, nn)
+}
+
+/// Two cars trading paint. Returns the closing speed and contact point.
+pub fn bump(mut a: Car, mut b: Car) -> (f32, V3, V3) {
+    let worst: f32 = 0.0
+    let where_ = a.p
+    let nn = v3(0.0, 0.0, 0.0)
+    if a.p.sub(b.p).len2() > 32.0 { return (0.0, where_, nn) }
+    let ma = spec_of(a.model).mass
+    let mb = spec_of(b.model).mass
+    for i in 0..3 {
+        for j in 0..3 {
+            let (oa, pa, ra) = a.spot(i)
+            let (ob, pb, rb) = b.spot(j)
+            let d = pa.sub(pb)
+            let l = d.length()
+            if l < ra + rb && l > 0.001 {
+                let n = d.scale(1.0 / l)
+                let depth = ra + rb - l
+                let ka = mb / (ma + mb)
+                a.p = a.p.mad(n, depth * ka)
+                b.p = b.p.mad(n, -depth * (1.0 - ka))
+                let la = a.left()
+                let lb = b.left()
+                let rel = a.v.mad(la, a.w * oa).sub(b.v.mad(lb, b.w * ob)).dot(n)
+                if rel < 0.0 {
+                    let ia = ma * 1.55
+                    let ib = mb * 1.55
+                    let na = la.dot(n) * oa
+                    let nb = lb.dot(n) * ob
+                    let imp = -1.18 * rel / (1.0 / ma + 1.0 / mb + na * na / ia + nb * nb / ib)
+                    a.v = a.v.mad(n, imp / ma)
+                    b.v = b.v.mad(n, -imp / mb)
+                    a.w = clampf(a.w + na * imp / ia * 0.7, -4.0, 4.0)
+                    b.w = clampf(b.w - nb * imp / ib * 0.7, -4.0, 4.0)
+                    if -rel > worst {
+                        worst = -rel
+                        where_ = pb.mad(n, rb)
+                        nn = n
+                    }
+                }
+            }
+        }
+    }
+    (worst, where_, nn)
+}
+
+/// Driver for everyone who is not the player.
+pub fn Car.think(mut c: Car, t: Track, cars: [Car], me: u64, pace: f32, clock: f32) {
+    let speed = c.speed()
+    let s = spec_of(c.model)
+    let n = t.p.len()
+    let traffic = c.role == R_TRAFFIC
+    let ahead = 5.0 + speed * (if traffic { 0.55f32 } else { 0.42f32 })
+    let dir: f32 = if traffic && c.lane > 0.0 { -1.0 } else { 1.0 }
+    let steps = (ahead / STEP).to_u64() + 1
+    let i = if dir > 0.0 { (c.at + steps) % n } else { (c.at + n * 2 - steps) % n }
+    // Look for slower cars in the way and pick a side.
+    let dodge: f32 = 0.0
+    let room: f32 = 200.0
+    let f = c.fwd()
+    let l = c.left()
+    for k in 0..cars.len() {
+        if k != me {
+            let o = cars[k]
+            let d = o.p.sub(c.p)
+            let z = d.dot(f)
+            let x = d.dot(l)
+            let closing = c.v.sub(o.v).dot(f)
+            if z > 0.0 && z < 9.0 + closing * 1.5 && z < 60.0 && absf(x) < 2.7 {
+                if traffic {
+                    room = fmin(room, z - 7.0)
+                } else if closing > -1.0 {
+                    dodge = (if x > 0.0 { -1.0f32 } else { 1.0f32 }) * (3.0 - absf(x)) * smooth(60.0, 12.0, z)
+                    if z < 7.5 && absf(x) < 1.6 { room = fmin(room, z - 4.6) }
+                }
+            }
+        }
+    }
+    c.air = damp(c.air, dodge, 2.6, 0.016)
+    let lat = if traffic { c.lane } else { clampf(t.line[i] + c.lane + c.air, -5.9, 5.9) }
+    let goal = t.p[i].mad(t.n[i], lat)
+    let d = goal.sub(c.p)
+    let ang = atan2f(d.dot(l), d.dot(f))
+    let need = atan2f(2.0 * s.wb * sinf(ang), fmax(d.length(), 2.0))
+    let lock = 0.58 / (1.0 + sq(speed / 17.0)) + 0.050
+    c.in_steer = clampf(need / lock * 1.25, -1.0, 1.0)
+    let grip = 9.81 * s.grip * c.grip * 1.42 * 0.80
+    let v = if traffic { 13.0 + c.skill * 4.0 } else { t.speed(c.at + 1, grip * c.skill, 9.5) * pace }
+    if room < 40.0 { v = fmin(v, fmax(room, 0.0) * 0.9) }
+    let e = v - speed
+    c.gas = clampf(e * 0.5, 0.0, 1.0)
+    c.brake = if e < -0.8 { clampf(-e * 0.16, 0.0, 1.0) } else { 0.0f32 }
+    c.hand = 0.0
+    c.boost = !traffic && c.nos > 0.35 && v > speed + 14.0 && fract(clock * 0.07 + c.seed) < 0.4 && speed > 20.0
+    if traffic { c.boost = false }
+    // Beached cars back out, then are put back on the road by the race.
+    if speed < 1.5 { c.stuck += 0.016 } else { c.stuck = fmax(c.stuck - 0.03, 0.0) }
+}

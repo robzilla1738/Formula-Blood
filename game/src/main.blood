@@ -1,28 +1,8 @@
 /// VERMILION's entry points. The page calls `vm_open` once, then `vm_step` and `vm_pull` every frame.
 namespace vermilion
 
-pub struct Game {
-    r: Render
-    city: City
-    cars: Mesh
-    stage: u32
-    t: f32
-    hour: f32
-    wet: f32
-    rain: f32
-    cloud: f32
-    cam: Cam
-    focus: V3
-}
-
 @export("vm_open")
-pub fn vm_open(seed: u32, mobile: u32) -> u64 {
-    let g = Game {
-        r: Render.new(mobile != 0), city: City.new(seed), cars: Mesh.new(), stage: 0, t: 0.0, hour: 19.6, wet: 0.8, rain: 0.0, cloud: 0.35,
-        cam: Cam { p: v3(200.0, 2.2, 216.0), f: v3(1.0, 0.02, 0.0), up: v3(0.0, 1.0, 0.0), fov: 1.05 }, focus: v3(200.0, 0.0, 216.0),
-    }
-    std.hot.box_new<Game>(move g)
-}
+pub fn vm_open(seed: u32, mobile: u32) -> u64 { std.hot.box_new<Game>(move Game.new(seed, mobile != 0)) }
 
 /// Start-up work, one slice per frame so the page stays alive.
 fn Game.load(mut g: Game) {
@@ -56,16 +36,17 @@ fn Game.load(mut g: Game) {
         g.r.g.buffer_u32(4, 1, p.i)
         g.r.g.vao(2, 3, 4, 32, MESH_ATTRS)
     } else if s <= N_LAYERS + 1 + N_MODELS {
-        build_car(mut g.cars, mut g.r.cm, s - N_LAYERS - 2, if g.r.mobile { 0.05 } else { 0.034 })
+        build_car(mut g.meshes, mut g.r.cm, s - N_LAYERS - 2, if g.r.mobile { 0.05 } else { 0.034 })
     } else if s == N_LAYERS + 2 + N_MODELS {
-        build_car_parts(mut g.cars, mut g.r.cm)
-        g.r.g.buffer_u32(5, 0, g.cars.v)
-        g.r.g.buffer_u32(6, 1, g.cars.i)
+        build_car_parts(mut g.meshes, mut g.r.cm)
+        g.r.g.buffer_u32(5, 0, g.meshes.v)
+        g.r.g.buffer_u32(6, 1, g.meshes.i)
         g.r.g.vao(3, 5, 6, 32, MESH_ATTRS)
-        g.cars = Mesh.new()
+        g.meshes = Mesh.new()
     } else {
         let b = bake_lights(g.city)
         upload_bake(mut g.r.g, g.city, b, TX_GRID, TX_GDIR)
+        g.to_garage()
     }
     g.stage += 1
 }
@@ -77,15 +58,15 @@ pub fn vm_step(h: u64, input: [f32]) -> u32 {
     let .Some(g) = std.hot.try_box_take<Game>(h) else { return 0 }
     defer { std.hot.box_put<Game>(h, move g) }
     g.r.g.c.clear()
+    let w = input[1].to_u32()
+    let hh = input[2].to_u32()
     if g.stage < READY {
         g.load()
         return g.r.g.c.len().to_u32()
     }
     let dt = input[0]
-    let w = input[1].to_u32()
-    let hh = input[2].to_u32()
-    g.t += dt
     if w != g.r.w || hh != g.r.h { g.r.sized_targets(w, hh) }
+    g.r.adapt(dt)
     g.r.inst.clear()
     g.r.near.clear()
     g.r.cast.clear()
@@ -93,15 +74,13 @@ pub fn vm_step(h: u64, input: [f32]) -> u32 {
     g.r.cars.clear()
     g.r.dyns.clear()
     g.r.sprites.clear()
-    let s = sky_at(g.hour, g.cloud, g.wet, g.rain)
-    for k in 0u32..10 {
-        let cols: [u32; 10] = [rgba(0.75, 0.04, 0.03, 1.0), rgba(0.9, 0.35, 0.02, 1.0), rgba(0.1, 0.12, 0.15, 1.0), rgba(0.85, 0.86, 0.88, 1.0), rgba(0.02, 0.16, 0.45, 1.0), rgba(0.9, 0.62, 0.05, 1.0), rgba(0.1, 0.1, 0.1, 1.0), rgba(0.35, 0.37, 0.4, 1.0), rgba(0.05, 0.25, 0.15, 1.0), rgba(0.4, 0.02, 0.05, 1.0)]
-        g.r.cars.push(CarDraw {
-            m: M4.yaw(v3(208.0 + (k % 5).to_f32() * 6.4, 0.0, 212.0 + (k / 5).to_f32() * 8.0), if k < 5 { -PI * 0.5 - 0.5 } else { PI * 0.5 + 0.4 }), model: [1u32, 5, 6, 4, 0, 5, 1, 0, 6, 4][k.to_u64()], color: cols[k.to_u64()] & 0xffffff,
-            dents: 0, flags: 1 | (if k == 6 { 32u32 } else { 0u32 }) | 128 | ((k & 1) << 1), livery: if k == 5 { 1 } else if k == 7 { 2 } else { 0 }, seed: k.to_f32() / 64.0, steer: 0.3, spin: 0.3, sus: [0.0; 4],
-        })
-    }
-    g.r.draw(g.city, g.cam, g.focus, s, g.t, fract(g.t / 24.0), Look {})
+    g.r.hud.clear()
+    g.read_input(input)
+    g.update(dt)
+    g.camera(dt)
+    g.stage_scene()
+    g.interface()
+    g.r.draw(g.city, g.cam, g.focus, g.sky, g.t, fract(g.t / 24.0), g.look)
     g.r.g.c.len().to_u32()
 }
 
@@ -115,17 +94,78 @@ pub fn vm_pull(h: u64, mut out: [u32]) -> u32 {
     n.to_u32()
 }
 
-/// Test hook: set the hour, weather and camera.
+/// Progress as four words, or 0 when nothing has changed since the last call.
+@export("vm_save")
+pub fn vm_save(h: u64, mut out: [u32]) -> u32 {
+    let .Some(g) = std.hot.try_box_take<Game>(h) else { return 0 }
+    defer { std.hot.box_put<Game>(h, move g) }
+    if !g.dirty { return 0 }
+    g.dirty = false
+    out[0] = g.money
+    out[1] = g.owned
+    out[2] = g.won
+    out[3] = g.car | (g.paint << 8)
+    4
+}
+@export("vm_restore")
+pub fn vm_restore(h: u64, a: [u32]) {
+    let .Some(g) = std.hot.try_box_take<Game>(h) else { return }
+    defer { std.hot.box_put<Game>(h, move g) }
+    g.money = a[0]
+    g.owned = a[1] | 1
+    g.won = a[2]
+    g.car = (a[3] & 255) % N_SHOP
+    g.paint = ((a[3] >> 8) & 255) % N_PAINT
+}
+
+/// Test hook. Code 0 frees the camera (hour, wet, rain, cloud, x, y, z, yaw, pitch, fov);
+/// code 1 starts an event (event, autopilot, car, seconds to simulate without drawing);
+/// code 2 simulates more seconds; code 3 returns to the garage.
 @export("vm_debug")
 pub fn vm_debug(h: u64, a: [f32]) {
     let .Some(g) = std.hot.try_box_take<Game>(h) else { return }
     defer { std.hot.box_put<Game>(h, move g) }
-    g.hour = a[0]
-    g.wet = a[1]
-    g.rain = a[2]
-    g.cloud = a[3]
-    g.cam.p = v3(a[4], a[5], a[6])
-    g.cam.f = v3(cosf(a[7]) * cosf(a[8]), sinf(a[8]), sinf(a[7]) * cosf(a[8]))
-    g.cam.fov = a[9]
-    g.focus = v3(a[4], 0.0, a[6])
+    let code = a[0].to_u32()
+    if code == 0 {
+        g.free = true
+        g.sky = sky_at(a[1], a[4], a[2], a[3])
+        g.cam.p = v3(a[5], a[6], a[7])
+        g.cam.f = v3(cosf(a[8]) * cosf(a[9]), sinf(a[9]), sinf(a[8]) * cosf(a[9]))
+        g.cam.fov = a[10]
+        g.focus = v3(a[5], 0.0, a[7])
+        return
+    }
+    g.free = false
+    let secs: f32 = 0.0
+    if code == 1 {
+        g.car = a[3].to_u32()
+        g.auto = a[2] > 0.0
+        g.start(a[1].to_u32())
+        g.mode = MODE_COUNT
+        g.clock = 2.99
+        secs = a[4]
+    } else if code == 2 {
+        secs = a[1]
+    } else {
+        g.auto = false
+        g.to_garage()
+    }
+    g.pad = Pad {}
+    let n = (secs * 60.0).to_u32()
+    for _ in 0..n {
+        g.r.sprites.clear()
+        g.update(0.0166667)
+        g.camera(0.0166667)
+    }
+}
+
+/// Test hook: the state of one car.
+@export("vm_peek")
+pub fn vm_peek(h: u64, i: u32, mut o: [f32]) {
+    let .Some(g) = std.hot.try_box_take<Game>(h) else { return }
+    defer { std.hot.box_put<Game>(h, move g) }
+    if i.to_u64() >= g.cars.len() { return }
+    let c = g.cars[i.to_u64()]
+    let v: [f32; 16] = [c.p.x, c.p.z, c.yaw, c.speed(), c.at.to_f32(), c.lap.to_f32(), c.place.to_f32(), c.done, c.best, c.slide, c.nos, g.race_t, g.mode.to_f32(), g.track.p.len().to_f32(), g.bust, g.score]
+    for k in 0..16 { o[k] = v[k] }
 }
