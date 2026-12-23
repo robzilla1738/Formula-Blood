@@ -152,22 +152,68 @@
   }
   let st = -1;
 
-  // ── sound: the same Blood module runs again inside an audio worklet ──
+  // ── sound: a second copy of the Blood module mixes on the audio thread ──
+  // Recordings are fetched up front and decoded on the first press, which is when browsers allow sound.
   let audio = null;
+  const quiet = q.has('mute'), get = async (f) => { const r = await fetch(f); if (!r.ok) throw Error(f + ' ' + r.status); return r.arrayBuffer(); };
+  const index = quiet ? null : get('audio/index.json').then((b) => JSON.parse(new TextDecoder().decode(b)));
+  const files = index && index.then((x) => x.clips.map((n) => get(`audio/${n}.mp3`).catch(() => null)));
+  if (files) files.catch(() => {});
   async function startAudio() {
-    if (audio || q.has('mute')) return; audio = {};
+    if (audio || quiet) return; audio = { state: 'starting' };
     try {
-      const ctx = new AudioContext({ latencyHint: 'interactive' });
-      const src = `registerProcessor('vm', class extends AudioWorkletProcessor {
-        constructor(o){super();this.p=null;WebAssembly.instantiate(o.processorOptions.m,{}).then(r=>{const e=r.exports||r.instance.exports;if(e.__wasm_call_ctors)e.__wasm_call_ctors();this.h=e.vm_audio_open(sampleRate);this.i=e.blood_alloc(128,16)>>>0;this.o=e.blood_alloc(2048,16)>>>0;this.e=e;});this.port.onmessage=(m)=>{this.p=m.data;};}
-        process(_,out){const e=this.e;if(!e)return true;const o=out[0],n=o[0].length;const b=e.memory.buffer;if(this.p)new Float32Array(b,this.i,32).set(this.p);
-        if(this.p&&this.p[31]){this.p[31]=0;}e.vm_audio(this.h,this.i,32,this.o,n*2);const s=new Float32Array(e.memory.buffer,this.o,n*2);for(let k=0;k<n;k++){o[0][k]=s[k*2];if(o[1])o[1][k]=s[k*2+1];}return true;}});`;
-      await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
-      const node = new AudioWorkletNode(ctx, 'vm', { outputChannelCount: [2], processorOptions: { m: module } });
-      node.connect(ctx.destination); await ctx.resume(); audio = { ctx, node };
-    } catch (err) { console.warn('no sound:', err.message); }
+      const ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' }); audio.ctx = ctx; ctx.resume();
+      const opt = { outputChannelCount: [2], numberOfInputs: 0, processorOptions: { bytes: bytes.slice(0) } };
+      let post, node;
+      for (const src of ['mixer.js', null]) {
+        if (node || !ctx.audioWorklet) break;
+        try {
+          await ctx.audioWorklet.addModule(src || URL.createObjectURL(new Blob([await get('mixer.js')], { type: 'text/javascript' })));
+          node = new AudioWorkletNode(ctx, 'blood', opt); post = (m, t) => node.port.postMessage(m, t || []); audio.path = src ? 'worklet' : 'blob worklet';
+        } catch (err) { console.warn('worklet:', err.message); }
+      }
+      if (!node) {
+        const m = new BloodMixer(bytes, ctx.sampleRate); node = ctx.createScriptProcessor(2048, 0, 2);
+        node.onaudioprocess = (ev) => m.render(ev.outputBuffer.getChannelData(0), ev.outputBuffer.getChannelData(1)); post = (x) => m.take(x); audio.path = 'page';
+      }
+      node.connect(ctx.destination); audio.node = node; audio.post = post;
+      audio.low = ctx.createBiquadFilter(); audio.low.type = 'lowpass'; audio.low.frequency.value = 20000; audio.low.connect(ctx.destination);
+      audio.songs = (await index).music; audio.on = 0; audio.track = {};
+      const list = await files; let next = 0; audio.loaded = 0;
+      const work = async () => {
+        while (next < list.length) {
+          const id = next++, raw = await list[id]; if (!raw) continue;
+          const pcm = (await ctx.decodeAudioData(raw)).getChannelData(0).slice(); post({ id, clip: pcm }, [pcm.buffer]); audio.loaded++;
+        }
+      };
+      await Promise.all([work(), work(), work(), work()]); audio.state = 'ready';
+    } catch (err) { console.warn('no sound:', err.message); audio.state = err.message; }
   }
-  function wake() { startAudio(); if (audio && audio.ctx && audio.ctx.state === 'suspended') audio.ctx.resume(); }
+  // Blood names the track and its level; the page streams the file and crossfades.
+  function music(song, level, cut) {
+    const a = audio, now = a.ctx.currentTime;
+    a.low.frequency.setTargetAtTime(cut, now, 0.12);
+    if (song && !a.track[song]) {
+      const t = a.track[song] = { gain: a.ctx.createGain() }; t.gain.gain.value = 0; t.gain.connect(a.low);
+      get(`audio/music_${a.songs[song - 1]}.mp3`).then((b) => {
+        t.el = new Audio(URL.createObjectURL(new Blob([b], { type: 'audio/mpeg' }))); t.el.loop = true;
+        a.ctx.createMediaElementSource(t.el).connect(t.gain); if (a.on === song) t.el.play().catch(() => {});
+      }).catch((err) => console.warn('music:', err.message));
+    }
+    if (a.on !== song) {
+      const old = a.track[a.on]; a.on = song; if (old) old.quit = performance.now() + 1800;
+      const t = a.track[song]; if (t) { t.quit = 0; if (t.el) { t.el.currentTime = 0; t.el.play().catch(() => {}); } }
+    }
+    for (const [k, t] of Object.entries(a.track)) {
+      t.gain.gain.setTargetAtTime(+k === song ? level : 0, now, +k === song ? 0.25 : 0.45);
+      if (t.quit && performance.now() > t.quit) { t.quit = 0; if (t.el) t.el.pause(); }
+    }
+  }
+  function wake() { startAudio(); if (audio && audio.ctx && audio.ctx.state !== 'running' && !document.hidden) audio.ctx.resume(); }
+  document.addEventListener('visibilitychange', () => {
+    if (!audio || !audio.ctx) return; const t = audio.track && audio.track[audio.on];
+    if (document.hidden) { audio.ctx.suspend(); if (t && t.el) t.el.pause(); } else { audio.ctx.resume(); if (t && t.el) t.el.play().catch(() => {}); }
+  });
 
   // ── frame loop ──
   let cap = 1 << 22, cmd = e.blood_alloc(cap, 16) >>> 0;
@@ -175,7 +221,7 @@
   // Winnings and cars survive a reload where the browser allows it.
   const save = 'vermilion.1';
   try { const v = JSON.parse(localStorage.getItem(save)); if (v && v.length === 4) { new Uint32Array(e.memory.buffer, inPtr, 4).set(v); e.vm_restore(h, inPtr, 4); } } catch {}
-  const sndPtr = e.blood_alloc(128, 16) >>> 0;
+  const sndPtr = e.blood_alloc(384, 16) >>> 0;
   let last = performance.now(), trapped = false;
   function resize() {
     const dpr = Math.min(devicePixelRatio || 1, touch ? 2 : 1.5), W = Math.max(2, Math.round(innerWidth * dpr)), H = Math.max(2, Math.round(innerHeight * dpr));
@@ -194,7 +240,7 @@
     n = e.vm_pull(h, cmd, cap >> 2) >>> 0;
     run(new Uint32Array(e.memory.buffer, cmd, n), new Float32Array(e.memory.buffer, cmd, n), n);
     if (e.vm_save(h, inPtr, 4)) { try { localStorage.setItem(save, JSON.stringify([...new Uint32Array(e.memory.buffer, inPtr, 4)])); } catch {} }
-    if (audio && audio.node) { e.vm_sound(h, sndPtr, 32); audio.node.port.postMessage(new Float32Array(e.memory.buffer, sndPtr, 32).slice()); }
+    if (audio && audio.track) { e.vm_sound(h, sndPtr, 96); const m = new Float32Array(e.memory.buffer, sndPtr, 96).slice(); audio.post(m); music(m[40], m[41], m[42]); }
   }
   window.vm = { e, h, frame, keys, pressed, touches, gl, canvas, audio: () => audio };
   document.getElementById('msg').remove();

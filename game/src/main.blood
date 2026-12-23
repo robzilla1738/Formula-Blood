@@ -120,7 +120,7 @@ pub fn vm_restore(h: u64, a: [u32]) {
 
 /// Test hook. Code 0 frees the camera (hour, wet, rain, cloud, x, y, z, yaw, pitch, fov);
 /// code 1 starts an event (event, autopilot, car, seconds to simulate without drawing);
-/// code 2 simulates more seconds; code 3 returns to the garage.
+/// code 2 simulates more seconds; code 3 returns to the garage (car, paint, clock).
 @export("vm_debug")
 pub fn vm_debug(h: u64, a: [f32]) {
     let .Some(g) = std.hot.try_box_take<Game>(h) else { return }
@@ -148,7 +148,11 @@ pub fn vm_debug(h: u64, a: [f32]) {
         secs = a[1]
     } else {
         g.auto = false
+        g.car = a[1].to_u32() % N_SHOP
+        g.paint = a[2].to_u32() % N_PAINT
+        g.t = a[3]
         g.to_garage()
+        g.clock = 2.0
     }
     g.pad = Pad {}
     let n = (secs * 60.0).to_u32()
@@ -168,4 +172,36 @@ pub fn vm_peek(h: u64, i: u32, mut o: [f32]) {
     let c = g.cars[i.to_u64()]
     let v: [f32; 16] = [c.p.x, c.p.z, c.yaw, c.speed(), c.at.to_f32(), c.lap.to_f32(), c.place.to_f32(), c.done, c.best, c.slide, c.nos, g.race_t, g.mode.to_f32(), g.track.p.len().to_f32(), g.bust, g.score]
     for k in 0..16 { o[k] = v[k] }
+}
+
+@export("vm_sound")
+pub fn vm_sound(h: u64, mut out: [f32]) {
+    let .Some(g) = std.hot.try_box_take<Game>(h) else { return }
+    defer { std.hot.box_put<Game>(h, move g) }
+    g.sound(mut out)
+}
+
+@export("vm_audio_open")
+pub fn vm_audio_open(rate: f32) -> u64 { std.hot.box_new<Synth>(move Synth.new(rate)) }
+
+/// Hands the mixer one decoded recording.
+@export("vm_clip")
+pub fn vm_clip(h: u64, id: u32, x: [f32]) {
+    let .Some(s) = std.hot.try_box_take<Synth>(h) else { return }
+    defer { std.hot.box_put<Synth>(h, move s) }
+    s.clip(id, x)
+}
+
+@export("vm_listen")
+pub fn vm_listen(h: u64, p: [f32]) {
+    let .Some(s) = std.hot.try_box_take<Synth>(h) else { return }
+    defer { std.hot.box_put<Synth>(h, move s) }
+    s.listen(p)
+}
+
+@export("vm_audio")
+pub fn vm_audio(h: u64, mut out: [f32]) {
+    let .Some(s) = std.hot.try_box_take<Synth>(h) else { return }
+    defer { std.hot.box_put<Synth>(h, move s) }
+    s.render(mut out)
 }

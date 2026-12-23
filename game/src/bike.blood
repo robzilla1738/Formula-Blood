@@ -1,0 +1,88 @@
+/// The superbike and its rider, sculpted as one figure. Everything is symmetric; lean comes from the physics.
+namespace vermilion
+
+/// Distance to painted bodywork, dark parts, bare metal, glass and helmet, in that order.
+fn bike_parts(q: V3) -> (f32, f32, f32, f32, f32) {
+    let x = absf(q.x)
+    let y = q.y
+    let z = q.z
+    let p = v3(x, y, z)
+    let fw = (sq(z - 0.71) + sq(y - 0.315)).sqrt()
+    let rw = (sq(z + 0.71) + sq(y - 0.315)).sqrt()
+
+    // Nose, side fairings, tank and tail.
+    let nose = ellip(p, v3(0.0, 0.86, 0.56), v3(0.155, 0.165, 0.34))
+    nose = smin(nose, ellip(p, v3(0.095, 0.80, 0.52), v3(0.10, 0.12, 0.27)), 0.06)
+    let sheet = ellip(p, v3(0.10, 0.62, 0.30), v3(0.150, 0.27, 0.36))
+    sheet = smax(sheet, (y - 0.80) * 0.80 + (z + 0.05) * -0.60, 0.05)
+    let belly = ellip(p, v3(0.045, 0.31, 0.10), v3(0.155, 0.135, 0.42))
+    let shell = smin(smin(nose, sheet, 0.09), belly, 0.12)
+    // Cooling vents behind the front wheel.
+    shell = smax(shell, -ellip(p, v3(0.255, 0.60, 0.12), v3(0.06, 0.060, 0.17)), 0.025)
+    shell = smax(shell, -ellip(p, v3(0.250, 0.45, 0.06), v3(0.06, 0.040, 0.14)), 0.025)
+    shell = smax(shell, -smax(fw - 0.375, x - 0.105, 0.03), 0.02)
+    let tank = smin(ellip(p, v3(0.0, 0.89, 0.10), v3(0.150, 0.155, 0.27)), ellip(p, v3(0.07, 0.86, 0.17), v3(0.095, 0.10, 0.15)), 0.05)
+    tank = smax(tank, -ellip(p, v3(0.215, 0.80, -0.09), v3(0.085, 0.11, 0.14)), 0.04)
+    let ty = y - 0.90 - 0.30 * fmax(-0.28 - z, 0.0)
+    let tail = ellip(v3(x, ty, z), v3(0.0, 0.0, -0.58), v3(0.115 - 0.05 * smooth(-0.55, -0.9, z), 0.060, 0.33))
+    let guard = smax(smax(absf(fw - 0.358) - 0.016, x - 0.070, 0.02), 0.34 - y + (z - 0.71) * 0.35, 0.02)
+    let paint = fmin(smin(shell, tank, 0.02), fmin(tail, guard))
+
+    // Engine, frame, swingarm, seat pad and the leather-suited rider.
+    let engine = smax(smax(x - 0.165, absf(y - 0.46) - 0.17, 0.05), absf(z - 0.08) - 0.24, 0.05)
+    let frame = limb(p, v3(0.125, 0.80, 0.30), v3(0.120, 0.48, -0.20), 0.034, 0.040)
+    let seat = ellip(v3(x, ty, z), v3(0.0, 0.045, -0.36), v3(0.125, 0.035, 0.20))
+    let hug = smax(smax(absf(rw - 0.362) - 0.017, x - 0.085, 0.02), fmax(0.44 - y, z + 0.50), 0.02)
+    let bars = limb(p, v3(0.10, 0.885, 0.42), v3(0.335, 0.865, 0.33), 0.017, 0.019)
+    let stalk = limb(p, v3(0.12, 0.96, 0.52), v3(0.29, 1.04, 0.47), 0.009, 0.009)
+    let mirror = ellip(p, v3(0.315, 1.05, 0.46), v3(0.062, 0.030, 0.026))
+    let plate = smax(smax(x - 0.085, absf(y - 0.72 + (z + 0.93) * 0.4) - 0.06, 0.02), absf(z + 0.93 + (y - 0.72) * 0.35) - 0.017, 0.015)
+    let strut = limb(p, v3(0.0, 0.98, -0.72), v3(0.0, 0.74, -0.93), 0.034, 0.024)
+    let body = limb(p, v3(0.0, 1.03, -0.30), v3(0.0, 1.17, 0.02), 0.142, 0.158)
+    body = smin(body, ellip(p, v3(0.055, 0.995, -0.33), v3(0.125, 0.120, 0.150)), 0.06)
+    body = smin(body, limb(p, v3(0.06, 1.20, 0.05), v3(0.185, 1.185, 0.09), 0.092, 0.076), 0.06)
+    // Race hump behind the neck.
+    body = smin(body, ellip(p, v3(0.0, 1.285, -0.055), v3(0.075, 0.060, 0.155)), 0.05)
+    let arm = smin(limb(p, v3(0.205, 1.175, 0.10), v3(0.330, 1.005, 0.13), 0.062, 0.050), limb(p, v3(0.330, 1.005, 0.13), v3(0.292, 0.905, 0.325), 0.050, 0.036), 0.03)
+    let hand = ellip(p, v3(0.285, 0.880, 0.345), v3(0.050, 0.040, 0.050))
+    let thigh = limb(p, v3(0.115, 0.965, -0.28), v3(0.232, 0.800, 0.095), 0.100, 0.070)
+    let shin = limb(p, v3(0.232, 0.800, 0.095), v3(0.205, 0.430, -0.235), 0.066, 0.046)
+    let boot = smin(limb(p, v3(0.205, 0.430, -0.235), v3(0.212, 0.375, -0.060), 0.048, 0.036), ellip(p, v3(0.206, 0.420, -0.255), v3(0.042, 0.052, 0.050)), 0.03)
+    let slider = ellip(p, v3(0.290, 0.800, 0.100), v3(0.035, 0.060, 0.055))
+    let suit = smin(smin(body, arm, 0.05), smin(thigh, shin, 0.04), 0.05)
+    suit = fmin(smin(suit, slider, 0.02), fmin(smin(hand, arm, 0.02), smin(boot, shin, 0.02)))
+    let dark = fmin(fmin(fmin(engine, frame), fmin(seat, hug)), fmin(fmin(bars, stalk), fmin(fmin(mirror, plate), fmin(strut, suit))))
+
+    // Forks, swingarm, exhaust.
+    let fork = fmin(limb(p, v3(0.108, 0.90, 0.47), v3(0.108, 0.60, 0.595), 0.029, 0.029), limb(p, v3(0.108, 0.60, 0.595), v3(0.108, 0.315, 0.71), 0.021, 0.025))
+    let arm2 = limb(p, v3(0.118, 0.42, -0.12), v3(0.118, 0.318, -0.72), 0.042, 0.030)
+    let can = smax(limb(p, v3(0.165, 0.335, -0.20), v3(0.205, 0.520, -0.66), 0.044, 0.056), -limb(p, v3(0.196, 0.480, -0.56), v3(0.216, 0.575, -0.80), 0.040, 0.044), 0.008)
+    let metal = fmin(fork, fmin(arm2, can))
+
+    let screen = smax(ellip(p, v3(0.0, 0.930, 0.43), v3(0.118, 0.165, 0.27)), 0.965 - y - (0.43 - z) * 0.25, 0.01)
+    // Head tucked behind the screen.
+    let helmet = smin(ellip(p, v3(0.0, 1.335, 0.215), v3(0.124, 0.132, 0.152)), ellip(p, v3(0.0, 1.275, 0.275), v3(0.080, 0.070, 0.100)), 0.05)
+    helmet = smin(helmet, ellip(p, v3(0.0, 1.400, 0.070), v3(0.055, 0.032, 0.090)), 0.05)
+    (paint, dark, metal, screen, helmet)
+}
+
+pub fn bike_sdf(q: V3) -> f32 {
+    let d = bike_parts(q)
+    smin(fmin(fmin(d.0, d.3), fmin(d.2, d.4)), d.1, 0.012) * 0.92
+}
+
+/// Vertex colour carries the finish: occlusion, painted, and gloss (0 leather, .5 metal, 1 glass).
+pub fn bike_paint(p: V3, n: V3) -> u32 {
+    let d = bike_parts(p)
+    let low = fmin(fmin(d.0, d.1), fmin(fmin(d.2, d.3), d.4))
+    let ao = 1.0 - 0.75 * smooth(0.10, 0.0, bike_sdf(p.mad(n, 0.11)) * -1.0 + 0.075)
+    if d.4 <= low + 0.0005 {
+        // Visor: a dark band wrapped round the front of the helmet.
+        let v = p.z > 0.235 && p.y > 1.295 && p.y < 1.385 + (p.z - 0.235) * 0.1
+        return rgba(ao, if v { 0.0 } else { 1.0 }, if v { 1.0 } else { 0.0 }, 1.0)
+    }
+    if d.3 <= low + 0.0005 { return rgba(ao, 0.0, 1.0, 1.0) }
+    if d.0 <= low + 0.0005 { return rgba(ao, 1.0, 0.0, 1.0) }
+    if d.2 <= low + 0.0005 { return rgba(ao, 0.0, 0.5, 1.0) }
+    rgba(ao, 0.0, 0.0, 1.0)
+}

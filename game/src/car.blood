@@ -11,9 +11,11 @@ pub struct Spec {
     pub mass: f32, pub power: f32, pub grip: f32, pub top: f32, pub gears: f32,
     /// Rear haunches, side intakes and wing style (1 lip, 2 low wing, 3 tall wing).
     pub hip: f32 = 0.0, pub scoop: f32 = 0.0, pub wing: u32 = 0,
+    /// 0 car, 1 motorcycle, 2 pickup, 3 prototype; and which wheel design it wears.
+    pub kind: u32 = 0, pub rim: u32 = 0,
 }
 
-pub const N_MODELS: u32 = 7
+pub const N_MODELS: u32 = 13
 pub const CAR_SEDAN: u32 = 0
 pub const CAR_SPORT: u32 = 1
 pub const CAR_SUV: u32 = 2
@@ -21,6 +23,12 @@ pub const CAR_VAN: u32 = 3
 pub const CAR_MUSCLE: u32 = 4
 pub const CAR_HYPER: u32 = 5
 pub const CAR_TUNER: u32 = 6
+pub const CAR_BIKE: u32 = 7
+pub const CAR_GT: u32 = 8
+pub const CAR_VOLT: u32 = 9
+pub const CAR_CLASSIC: u32 = 10
+pub const CAR_TRUCK: u32 = 11
+pub const CAR_PROTO: u32 = 12
 
 /// Lengths in metres, measured from the car's centre at road level; +z is forward.
 pub fn spec_of(k: u32) -> Spec {
@@ -28,7 +36,7 @@ pub fn spec_of(k: u32) -> Spec {
         1 => Spec {
             len: 2.27, hw: 0.975, roof: 1.265, belt: 0.86, clear: 0.115, wb: 2.56, wr: 0.350, nose: 0.625, cowl: 0.82, rf: 0.06, rr: -0.62, deck: -1.96,
             trunk: 0.90, gb: 0.775, gr: 0.545, flare: 0.058, square: 0.0, mass: 1480.0, power: 430000.0, grip: 1.30, top: 87.0, gears: 7.0,
-            hip: 0.052, scoop: 0.02, wing: 1,
+            hip: 0.052, scoop: 0.02, wing: 1, rim: 1,
         }
         2 => Spec {
             len: 2.42, hw: 0.985, roof: 1.76, belt: 1.10, clear: 0.24, wb: 2.88, wr: 0.385, nose: 0.90, cowl: 1.06, rf: 0.48, rr: -1.72, deck: -2.16,
@@ -36,7 +44,7 @@ pub fn spec_of(k: u32) -> Spec {
         }
         3 => Spec {
             len: 2.62, hw: 0.99, roof: 2.14, belt: 1.18, clear: 0.24, wb: 3.20, wr: 0.36, nose: 0.88, cowl: 1.72, rf: 1.10, rr: -2.40, deck: -2.60,
-            trunk: 1.20, gb: 0.93, gr: 0.80, flare: 0.012, square: 0.8, mass: 2350.0, power: 125000.0, grip: 0.90, top: 44.0, gears: 5.0,
+            trunk: 1.20, gb: 0.93, gr: 0.80, flare: 0.012, square: 0.8, mass: 2350.0, power: 125000.0, grip: 0.90, top: 44.0, gears: 5.0, rim: 3,
         }
         5 => Spec {
             len: 2.33, hw: 1.015, roof: 1.125, belt: 0.795, clear: 0.095, wb: 2.70, wr: 0.358, nose: 0.475, cowl: 1.22, rf: 0.30, rr: -0.30, deck: -1.80,
@@ -46,11 +54,39 @@ pub fn spec_of(k: u32) -> Spec {
         6 => Spec {
             len: 2.27, hw: 0.955, roof: 1.315, belt: 0.875, clear: 0.115, wb: 2.64, wr: 0.340, nose: 0.665, cowl: 0.80, rf: 0.04, rr: -0.82, deck: -1.60,
             trunk: 0.955, gb: 0.775, gr: 0.575, flare: 0.070, square: 0.22, mass: 1510.0, power: 400000.0, grip: 1.26, top: 84.0, gears: 6.0,
-            hip: 0.030, scoop: 0.0, wing: 3,
+            hip: 0.030, scoop: 0.0, wing: 3, rim: 1,
         }
         4 => Spec {
             len: 2.42, hw: 0.965, roof: 1.33, belt: 0.93, clear: 0.17, wb: 2.78, wr: 0.36, nose: 0.76, cowl: 0.66, rf: -0.05, rr: -0.92, deck: -1.92,
-            trunk: 0.96, gb: 0.80, gr: 0.61, flare: 0.034, square: 0.35, mass: 1690.0, power: 320000.0, grip: 1.14, top: 80.0, gears: 6.0, hip: 0.035, wing: 1,
+            trunk: 0.96, gb: 0.80, gr: 0.61, flare: 0.034, square: 0.35, mass: 1690.0, power: 320000.0, grip: 1.14, top: 80.0, gears: 6.0, hip: 0.035, wing: 1, rim: 3,
+        }
+        7 => Spec {
+            len: 1.02, hw: 0.34, roof: 1.47, belt: 1.05, clear: 0.18, wb: 1.42, wr: 0.315, nose: 0.86, cowl: 0.62, rf: 0.1, rr: -0.3, deck: -0.6,
+            trunk: 0.95, gb: 0.2, gr: 0.2, flare: 0.0, square: 0.0, mass: 390.0, power: 205000.0, grip: 1.24, top: 89.0, gears: 6.0, kind: 1, rim: 4,
+        }
+        8 => Spec {
+            len: 2.40, hw: 0.985, roof: 1.255, belt: 0.875, clear: 0.120, wb: 2.74, wr: 0.368, nose: 0.640, cowl: 0.52, rf: -0.16, rr: -0.88, deck: -2.06,
+            trunk: 0.915, gb: 0.785, gr: 0.560, flare: 0.052, square: 0.0, mass: 1620.0, power: 500000.0, grip: 1.31, top: 92.0, gears: 8.0,
+            hip: 0.072, scoop: 0.0, wing: 1, rim: 1,
+        }
+        9 => Spec {
+            len: 2.36, hw: 1.005, roof: 1.170, belt: 0.800, clear: 0.105, wb: 2.80, wr: 0.372, nose: 0.545, cowl: 1.42, rf: 0.36, rr: -0.62, deck: -2.22,
+            trunk: 0.930, gb: 0.785, gr: 0.520, flare: 0.045, square: 0.05, mass: 1880.0, power: 780000.0, grip: 1.36, top: 90.0, gears: 1.0,
+            hip: 0.060, scoop: 0.06, wing: 0, rim: 2,
+        }
+        10 => Spec {
+            len: 2.09, hw: 0.835, roof: 1.285, belt: 0.835, clear: 0.160, wb: 2.40, wr: 0.318, nose: 0.665, cowl: 0.62, rf: -0.02, rr: -0.62, deck: -1.84,
+            trunk: 0.800, gb: 0.680, gr: 0.520, flare: 0.050, square: 0.0, mass: 1080.0, power: 215000.0, grip: 1.14, top: 73.0, gears: 5.0,
+            hip: 0.062, rim: 3,
+        }
+        11 => Spec {
+            len: 2.68, hw: 1.010, roof: 1.880, belt: 1.215, clear: 0.360, wb: 3.36, wr: 0.445, nose: 1.050, cowl: 1.12, rf: 0.62, rr: -0.52, deck: -0.72,
+            trunk: 1.200, gb: 0.870, gr: 0.720, flare: 0.075, square: 0.60, mass: 2300.0, power: 420000.0, grip: 1.12, top: 68.0, gears: 8.0, kind: 2, rim: 0,
+        }
+        12 => Spec {
+            len: 2.38, hw: 1.010, roof: 1.045, belt: 0.640, clear: 0.075, wb: 2.96, wr: 0.350, nose: 0.440, cowl: 1.02, rf: 0.34, rr: -0.22, deck: -1.72,
+            trunk: 0.690, gb: 0.500, gr: 0.340, flare: 0.030, square: 0.10, mass: 1040.0, power: 520000.0, grip: 1.48, top: 98.0, gears: 7.0,
+            hip: 0.190, scoop: 0.13, wing: 3, kind: 3, rim: 2,
         }
         _ => Spec {
             len: 2.38, hw: 0.925, roof: 1.43, belt: 0.93, clear: 0.17, wb: 2.80, wr: 0.335, nose: 0.70, cowl: 1.02, rf: 0.30, rr: -0.92, deck: -1.68,
@@ -60,6 +96,7 @@ pub fn spec_of(k: u32) -> Spec {
 }
 
 pub fn car_sdf(s: Spec, q: V3) -> f32 {
+    if s.kind == 1 { return bike_sdf(q) }
     let x = absf(q.x)
     let y = q.y
     let z = q.z
@@ -84,8 +121,14 @@ pub fn car_sdf(s: Spec, q: V3) -> f32 {
     let wb = absf(z + s.wb * 0.5)
     let ridge = std.f32.exp(-sq((xn - 0.76) / 0.20))
     top += s.hip * ridge * (std.f32.exp(-sq(wb / 0.62)) + 0.75 * std.f32.exp(-sq(wf / 0.55)))
+    // Low bodies rise over the tyres so the wings always clear them.
+    let clear_ = 2.0 * s.wr + 0.180
+    if top < clear_ {
+        let near_ = fmin(wf, wb)
+        top = mix(top, clear_, std.f32.exp(-sq(sq(near_ / (s.wr + 0.17)))) * smooth(0.42, 0.72, xn))
+    }
     let mid = mix(s.clear, s.belt, 0.56)
-    let up = fmax(y - mid, 0.0) / (s.belt - mid)
+    let up = fmin(fmax(y - mid, 0.0) / (s.belt - mid), 1.25)
     let dn = fmax(mid - y, 0.0) / (mid - s.clear)
     let hw = s.hw - 0.085 * up * up - 0.055 * dn * dn
     hw += 0.012 * std.f32.exp(-sq((y - mix(s.clear, s.belt, 0.80)) / 0.045))
@@ -129,7 +172,25 @@ pub fn car_sdf(s: Spec, q: V3) -> f32 {
     // Wheel wells.
     let arch = (sq(absf(z) - s.wb * 0.5) + sq(y - s.wr)).sqrt() - (s.wr + 0.055)
     arch = fmax(arch, s.hw - 0.34 - x)
-    d = smax(d, -arch, 0.018)
+    d = smax(d, -arch, 0.032)
+
+    if s.kind == 2 {
+        // Load bed, roll hoop with a light bar, and side steps.
+        let bed = smax(smax(x - s.hw + 0.13, 0.86 - y, 0.03), smax(z - s.rr + 0.36, -s.len + 0.13 - z, 0.03), 0.03)
+        d = smax(d, -bed, 0.02)
+        let hoop = fmin(limb(v3(x, y, z), v3(0.80, 1.10, s.rr - 0.52), v3(0.66, s.roof + 0.03, s.rr - 0.44), 0.036, 0.036), limb(v3(x, y, z), v3(0.0, s.roof + 0.03, s.rr - 0.44), v3(0.66, s.roof + 0.03, s.rr - 0.44), 0.036, 0.036))
+        hoop = fmin(hoop, limb(v3(x, y, z), v3(0.70, s.roof - 0.10, s.rr - 0.47), v3(0.80, 1.16, -s.len + 0.55), 0.030, 0.030))
+        d = fmin(d, hoop)
+        d = fmin(d, limb(v3(x, y, z), v3(s.hw - 0.04, 0.40, -0.95), v3(s.hw - 0.04, 0.40, 0.95), 0.042, 0.042))
+    }
+    if s.kind == 3 {
+        // Le Mans fin, roof intake and a splitter.
+        let line = mix(s.trunk, s.roof + 0.05, smooth(-s.len + 0.2, -0.25, z))
+        let fin = smax(smax(x - 0.012, y - line, 0.01), smax(z + 0.18, -s.len + 0.22 - z, 0.01), 0.01)
+        d = smin(d, fin, 0.03)
+        d = smin(d, ellip(v3(x, y, z), v3(0.0, s.roof + 0.025, -0.02), v3(0.13, 0.065, 0.34)), 0.03)
+        d = smax(d, -ellip(v3(x, y, z), v3(0.0, s.roof + 0.030, 0.26), v3(0.085, 0.040, 0.14)), 0.015)
+    }
 
     // Mirrors.
     let mz = s.cowl - 0.42
@@ -157,12 +218,16 @@ pub fn car_sdf(s: Spec, q: V3) -> f32 {
     d * 0.92
 }
 
-pub struct CarMeshes { pub near: [Range; 7], pub far: [Range; 7], pub wheel: Range, pub wheel_far: Range, pub bar: Range, pub sign: Range }
+pub struct CarMeshes { pub near: [Range; 13], pub far: [Range; 13], pub wheel: [Range; 5], pub wheel_far: [Range; 5], pub bar: Range, pub sign: Range }
 
 fn car_body(mut m: Mesh, k: u32, cell: f32) {
     let s = spec_of(k)
     m.mat = mat4b(M_CAR, k, 0, 0)
-    surface(mut m, v3(0.0, s.clear - 0.12, -s.len - 0.12), v3(s.hw + 0.22, s.roof + 0.1, s.len + 0.12), cell, |p| car_sdf(s, p), |p, n| {
+    if s.kind == 1 {
+        surface(mut m, v3(0.0, 0.10, -1.08), v3(0.44, 1.52, 1.12), cell * 0.52, |p| bike_sdf(p), |p, n| bike_paint(p, n))
+        return
+    }
+    surface(mut m, v3(0.0, s.clear - 0.12, -s.len - 0.12), v3(s.hw + 0.22, s.roof + 0.12, s.len + 0.12), cell, |p| car_sdf(s, p), |p, n| {
         // Occlusion: underside and wheel wells darken.
         let w = (sq(absf(p.z) - s.wb * 0.5) + sq(p.y - s.wr)).sqrt()
         let well = smooth(s.wr + 0.075, s.wr + 0.045, w)
@@ -196,53 +261,88 @@ fn lathe(mut m: Mesh, prof: [(f32, f32)], seg: u32) {
     }
 }
 
-/// A unit wheel (radius 1, outer face toward +x); instances scale it.
-fn wheel(mut m: Mesh, seg: u32) {
+/// One spoke from (r0, x0) to (r1, x1): a front face, two flanks and, for motorcycles, a back face.
+fn spoke(mut m: Mesh, a: f32, twist: f32, r0: f32, r1: f32, x0: f32, x1: f32, w0: f32, w1: f32, deep: f32, both: bool) {
+    let t = v3(0.0, cosf(a), sinf(a))
+    let t1 = v3(0.0, cosf(a + twist), sinf(a + twist))
+    let r = v3(0.0, -sinf(a), cosf(a))
+    let hx = v3(1.0, 0.0, 0.0)
+    let a0 = t.scale(r0).mad(hx, x0)
+    let a1 = t1.scale(r1).mad(hx, x1)
+    let n: u32 = if both { 4 } else { 3 }
+    for f in 0..n {
+        let nrm = if f == 0 { hx } else if f == 1 { r } else if f == 2 { r.scale(-1.0) } else { hx.scale(-1.0) }
+        let p: [V3; 4] = if f == 0 {
+            [a0.mad(r, -w0), a0.mad(r, w0), a1.mad(r, w1), a1.mad(r, -w1)]
+        } else if f == 1 {
+            [a0.mad(r, w0).mad(hx, -deep), a1.mad(r, w1).mad(hx, -deep), a1.mad(r, w1), a0.mad(r, w0)]
+        } else if f == 2 {
+            [a0.mad(r, -w0), a1.mad(r, -w1), a1.mad(r, -w1).mad(hx, -deep), a0.mad(r, -w0).mad(hx, -deep)]
+        } else {
+            [a1.mad(r, -w1).mad(hx, -deep), a1.mad(r, w1).mad(hx, -deep), a0.mad(r, w0).mad(hx, -deep), a0.mad(r, -w0).mad(hx, -deep)]
+        }
+        let i = m.vert(p[0], nrm, 0.0, 0.0)
+        for q in 1..4 { let _ = m.vert(p[q], nrm, 0.0, 0.0) }
+        m.tri(i, i + 1, i + 2)
+        m.tri(i, i + 2, i + 3)
+    }
+}
+
+/// A unit wheel (radius 1, outer face toward +x); instances scale it. Designs: 0 split five-spoke,
+/// 1 ten-spoke mesh, 2 turbine, 3 deep classic, 4 motorcycle.
+fn wheel(mut m: Mesh, seg: u32, rim: u32) {
+    let silver = rgba(0.72, 0.73, 0.75, 1.0)
+    let smoke = rgba(0.34, 0.35, 0.37, 1.0)
+    let steel = rgba(0.30, 0.30, 0.31, 1.0)
+    if rim == 4 {
+        m.set(mat4b(M_RUBBER, 1, 0, 0), 0xffffffff)
+        lathe(mut m, [(0.74, -0.20), (0.84, -0.27), (0.92, -0.25), (0.975, -0.15), (1.0, 0.0), (0.975, 0.15), (0.92, 0.25), (0.84, 0.27), (0.74, 0.20)], seg)
+        m.set(mat4b(M_CHROME, 1, 0, 0), smoke)
+        lathe(mut m, [(0.75, 0.20), (0.70, 0.17), (0.68, 0.0), (0.70, -0.17), (0.75, -0.20)], seg)
+        lathe(mut m, [(0.0, -0.17), (0.15, -0.15), (0.15, 0.15), (0.0, 0.17)], 12)
+        for k in 0..5 { for e in 0..2 { spoke(mut m, k.to_f32() / 5.0 * TAU + (e.to_f32() - 0.5) * 0.34, 0.0, 0.12, 0.71, 0.05, 0.05, 0.045, 0.030, 0.10, true) } }
+        m.set(mat4b(M_CHROME, 2, 0, 0), steel)
+        lathe(mut m, [(0.52, 0.235), (0.30, 0.235)], seg)
+        lathe(mut m, [(0.30, -0.235), (0.52, -0.235)], seg)
+        return
+    }
     m.set(mat4b(M_RUBBER, 1, 0, 0), 0xffffffff)
     lathe(mut m, [(0.70, -0.31), (0.90, -0.33), (0.965, -0.29), (1.0, -0.22), (1.0, 0.22), (0.965, 0.29), (0.90, 0.33), (0.72, 0.31)], seg)
-    m.set(mat4b(M_CHROME, 1, 0, 0), rgba(0.72, 0.73, 0.75, 1.0))
+    m.set(mat4b(M_CHROME, 1, 0, 0), if rim == 2 { smoke } else { silver })
     lathe(mut m, [(0.72, 0.31), (0.70, 0.27), (0.63, 0.24), (0.62, -0.10)], seg)
-    m.set(mat4b(M_CHROME, 2, 0, 0), rgba(0.30, 0.30, 0.31, 1.0))
+    m.set(mat4b(M_CHROME, 2, 0, 0), steel)
     lathe(mut m, [(0.55, 0.02), (0.16, 0.02)], seg)
     m.set(mat4b(M_RUBBER, 0, 0, 0), 0xffffffff)
     lathe(mut m, [(0.70, -0.12), (0.0, -0.12)], seg)
-    m.set(mat4b(M_CHROME, 1, 0, 0), rgba(0.72, 0.73, 0.75, 1.0))
-    lathe(mut m, [(0.17, 0.10), (0.16, 0.225), (0.10, 0.25), (0.0, 0.25)], if seg > 20 { 16 } else { 8 })
+    let face = if rim == 0 { silver } else if rim == 1 { rgba(0.66, 0.60, 0.50, 1.0) } else if rim == 2 { smoke } else { rgba(0.60, 0.61, 0.63, 1.0) }
+    m.set(mat4b(M_CHROME, 1, 0, 0), face)
+    let hub: f32 = if rim == 3 { 0.15 } else { 0.225 }
+    lathe(mut m, [(0.17, 0.10), (0.16, hub), (0.10, hub + 0.025), (0.0, hub + 0.025)], if seg > 20 { 16 } else { 8 })
     if seg < 20 {
         m.set(mat4b(M_CHROME, 3, 0, 0), rgba(0.55, 0.56, 0.58, 1.0))
         lathe(mut m, [(0.63, 0.20), (0.14, 0.23)], seg)
         return
     }
-    for k in 0..5 {
-        for e in 0..2 {
-            let a = k.to_f32() / 5.0 * TAU + (e.to_f32() - 0.5) * 0.30
-            let t = v3(0.0, cosf(a), sinf(a))
-            let r = v3(0.0, -sinf(a), cosf(a))
-            let a0 = t.scale(0.12).mad(v3(1.0, 0.0, 0.0), 0.20)
-            let a1 = t.scale(0.645).mad(v3(1.0, 0.0, 0.0), 0.225).mad(r, (e.to_f32() - 0.5) * 0.09)
-            let hx = v3(1.0, 0.0, 0.0)
-            for f in 0..3 {
-                let w0: f32 = 0.045
-                let w1: f32 = 0.036
-                let nrm = if f == 0 { hx } else if f == 1 { r } else { r.scale(-1.0) }
-                let p: [V3; 4] = if f == 0 {
-                    [a0.mad(r, -w0), a0.mad(r, w0), a1.mad(r, w1), a1.mad(r, -w1)]
-                } else if f == 1 {
-                    [a0.mad(r, w0).mad(hx, -0.1), a1.mad(r, w1).mad(hx, -0.1), a1.mad(r, w1), a0.mad(r, w0)]
-                } else {
-                    [a0.mad(r, -w0), a1.mad(r, -w1), a1.mad(r, -w1).mad(hx, -0.1), a0.mad(r, -w0).mad(hx, -0.1)]
-                }
-                let i = m.vert(p[0], nrm, 0.0, 0.0)
-                for q in 1..4 { let _ = m.vert(p[q], nrm, 0.0, 0.0) }
-                m.tri(i, i + 1, i + 2)
-                m.tri(i, i + 2, i + 3)
-            }
+    match rim {
+        0 => { for k in 0..5 { for e in 0..2 {
+            let o = e.to_f32() - 0.5
+            spoke(mut m, k.to_f32() / 5.0 * TAU + o * 0.30, o * 0.14, 0.12, 0.645, 0.20, 0.225, 0.045, 0.036, 0.1, false)
+        } } }
+        1 => { for k in 0..10 { for e in 0..2 {
+            let o = e.to_f32() * 2.0 - 1.0
+            spoke(mut m, k.to_f32() / 10.0 * TAU, o * 0.17, 0.12, 0.645, 0.18, 0.235, 0.020, 0.018, 0.08, false)
+        } } }
+        2 => { for k in 0..9 { spoke(mut m, k.to_f32() / 9.0 * TAU, 0.42, 0.13, 0.645, 0.21, 0.225, 0.032, 0.105, 0.07, false) } }
+        _ => {
+            for k in 0..5 { spoke(mut m, k.to_f32() / 5.0 * TAU, 0.0, 0.10, 0.60, 0.13, 0.07, 0.060, 0.105, 0.12, false) }
+            m.set(mat4b(M_CHROME, 1, 0, 0), silver)
+            lathe(mut m, [(0.72, 0.315), (0.69, 0.32), (0.66, 0.29), (0.60, 0.05)], seg)
         }
     }
 }
 
 pub fn CarMeshes.new() -> CarMeshes {
-    CarMeshes { near: [Range {}; 7], far: [Range {}; 7], wheel: Range {}, wheel_far: Range {}, bar: Range {}, sign: Range {} }
+    CarMeshes { near: [Range {}; 13], far: [Range {}; 13], wheel: [Range {}; 5], wheel_far: [Range {}; 5], bar: Range {}, sign: Range {} }
 }
 
 pub fn build_car(mut m: Mesh, mut out: CarMeshes, k: u32, fine: f32) {
@@ -255,13 +355,15 @@ pub fn build_car(mut m: Mesh, mut out: CarMeshes, k: u32, fine: f32) {
 }
 
 pub fn build_car_parts(mut m: Mesh, mut out: CarMeshes) {
-    let a = m.mark()
-    wheel(mut m, 36)
-    let b = m.mark()
-    wheel(mut m, 14)
+    for q in 0..5 {
+        let a = m.mark()
+        wheel(mut m, 40, q.to_u32())
+        let b = m.mark()
+        wheel(mut m, 14, q.to_u32())
+        out.wheel[q] = Range { first: a, count: b - a }
+        out.wheel_far[q] = Range { first: b, count: m.mark() - b }
+    }
     let c = m.mark()
-    out.wheel = Range { first: a, count: b - a }
-    out.wheel_far = Range { first: b, count: c - b }
     // Police light bar, sitting at the origin.
     m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.05, 0.05, 0.06, 1.0))
     m.aabb(v3(-0.62, 0.0, -0.12), v3(0.62, 0.045, 0.12), ALL)

@@ -16,6 +16,7 @@ pub struct Car {
     // Race bookkeeping.
     pub at: u64, pub lap: i32, pub place: u32, pub done: f32, pub best: f32, pub lap_t: f32, pub stuck: f32,
     pub lane: f32, pub skill: f32, pub role: u32, pub hit: f32, pub scrape: f32, pub air: f32, pub grip: f32, pub power: f32,
+    pub vmax: f32 = 0.0,
 }
 
 pub const R_RACER: u32 = 0
@@ -94,7 +95,7 @@ pub fn Car.step(mut c: Car, dt: f32, wet: f32) {
         brake = 0.0
         drive = if vf > -11.0 { -c.brake * s.mass * 5.5 } else { 0.0f32 }
     }
-    let top = s.top * (if nitro { 1.13f32 } else { 1.0f32 })
+    let top = (if c.vmax > 0.0 { c.vmax } else { s.top }) * (if nitro { 1.13f32 } else { 1.0f32 })
     let drag = s.power * c.power / (top * top * top) * speed * speed * 0.92 + 0.013 * n * sat(speed)
 
     // Breaking the rear loose: handbrake, a stab of brake while turning, or keeping your foot in.
@@ -131,7 +132,7 @@ pub fn Car.step(mut c: Car, dt: f32, wet: f32) {
     if c.slide > 0.2 && absf(beta) > 0.1 && c.gas > 0.3 && speed > 8.0 {
         c.v = c.v.mad(c.v.scale(1.0 / speed), absf(fy / s.mass * sinf(beta)) * 0.72 * dt)
     }
-    let iz = s.mass * 1.55
+    let iz = s.mass * 1.55 * sq(fmin(s.wb / 2.4, 1.0))
     c.w += (half * fyf * cosf(dl) - half * fyr) / iz * dt
     c.w *= expf(-dt * (0.9 + 0.8 * c.slide))
     // Past sixty degrees the car is gently caught rather than spun.
@@ -152,9 +153,13 @@ pub fn Car.step(mut c: Car, dt: f32, wet: f32) {
     if absf(beta) > 0.2 && speed > 12.0 { c.nos = fmin(c.nos + dt * 0.13 * sat(absf(beta) * 1.6), 1.0) }
     if !nitro { c.nos = fmin(c.nos + dt * 0.012, 1.0) }
 
-    c.roll_v += ((clampf(c.ay * 0.0050, -0.085, 0.085) - c.roll) * 130.0 - c.roll_v * 12.0) * dt
+    // Cars roll out of a bend; a motorcycle leans into it, and lifts a wheel under power or brakes.
+    let two = s.kind == 1
+    let tilt = if two { -clampf(atan2f(c.ay, 9.81) * 0.92, -0.95, 0.95) } else { clampf(c.ay * 0.0050, -0.085, 0.085) }
+    let dive = if two { clampf((c.ax - (if c.ax > 0.0 { 6.0f32 } else { -7.0f32 })) * (if absf(c.ax) > 6.0 { 0.035f32 } else { 0.0f32 }), -0.12, 0.26) * smooth(2.0, 9.0, speed) } else { clampf(c.ax * 0.0030, -0.05, 0.045) }
+    c.roll_v += ((tilt - c.roll) * 130.0 - c.roll_v * 12.0) * dt
     c.roll += c.roll_v * dt
-    c.pitch_v += ((clampf(c.ax * 0.0030, -0.05, 0.045) - c.pitch) * 120.0 - c.pitch_v * 11.0) * dt
+    c.pitch_v += ((dive - c.pitch) * 120.0 - c.pitch_v * 11.0) * dt
     c.pitch += c.pitch_v * dt
     // Kerbs and paving joints come up through the springs.
     let bump = curb_at(c.p) + (vnoise(c.p.x * 0.45, c.p.z * 0.45, 64, 3) - 0.5) * 0.022 * sat(speed * 0.05)
@@ -181,7 +186,10 @@ pub fn Car.matrix(c: Car) -> M4 {
     let z = f.scale(cosf(c.pitch)).mad(up, sinf(c.pitch))
     let x = l.scale(cosf(c.roll)).mad(up, sinf(c.roll))
     let y = z.cross(x).norm()
-    M4.basis(y.cross(z), y, z, v3(c.p.x, c.p.y + c.heave, c.p.z))
+    // Two wheels pivot on whichever end is still on the ground.
+    let s = spec_of(c.model)
+    let lift = if s.kind == 1 { absf(sinf(c.pitch)) * s.wb * 0.5 } else { 0.0f32 }
+    M4.basis(y.cross(z), y, z, v3(c.p.x, c.p.y + c.heave + lift, c.p.z))
 }
 
 /// Marks bodywork near an impact: four six-bit values for front, back, left, right.
@@ -203,7 +211,7 @@ fn Car.contact(mut c: Car, o: f32, n: V3, d: f32) -> f32 {
     let v = c.v.mad(l, c.w * o)
     let vn = v.dot(n)
     if vn >= 0.0 { return 0.0 }
-    let iz = s.mass * 1.55
+    let iz = s.mass * 1.55 * sq(fmin(s.wb / 2.4, 1.0))
     let ln = l.dot(n)
     let j = -1.22 * vn / (1.0 / s.mass + o * o * ln * ln / iz)
     c.v = c.v.mad(n, j / s.mass)

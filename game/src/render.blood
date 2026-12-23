@@ -359,35 +359,42 @@ fn Render.emit_cars(mut r: Render, f: Frustum, eye: V3) {
         }
         if n > 0 { r.cast.push(Batch { r: r.cm.far[k.to_u64()], base, n, vao: 3, prog: PR_CAR, model: k }) }
     }
-    for far in 0..2 {
-        let base = r.texels()
-        let n: u32 = 0
-        for c in r.cars {
-            let at = v3(c.m.m[12], c.m.m[13], c.m.m[14])
-            let d2 = at.sub(eye).len2()
-            if (d2 > lod * lod * 0.6) == (far == 1) && d2 < 32000.0 && f.sphere(at, 3.6) {
+    for rim in 0u32..5 {
+        for far in 0..2 {
+            let base = r.texels()
+            let n: u32 = 0
+            for c in r.cars {
                 let s = spec_of(c.model)
-                for q in 0..4 {
-                    let left = q % 2 == 0
-                    let front = q < 2
-                    let x = (s.hw - 0.125) * (if left { 1.0f32 } else { -1.0f32 })
-                    let z = s.wb * 0.5 * (if front { 1.0f32 } else { -1.0f32 })
-                    let a = (if front { c.steer } else { 0.0f32 }) + (if left { 0.0f32 } else { PI })
-                    let sp = c.spin * (if left { 1.0f32 } else { -1.0f32 })
-                    let hub = M4.yaw(v3(x, s.wr + c.sus[q], z), a)
-                    let cs = cosf(sp) * s.wr
-                    let sn = sinf(sp) * s.wr
-                    let roll = M4.basis(v3(s.wr, 0.0, 0.0), v3(0.0, cs, sn), v3(0.0, -sn, cs), v3(0.0, 0.0, 0.0))
-                    push_row(mut r.inst, c.m.mul(hub).mul(roll), 0.0, 0.0, 0.0, 0.0)
-                    n += 1
+                let at = v3(c.m.m[12], c.m.m[13], c.m.m[14])
+                let d2 = at.sub(eye).len2()
+                if s.rim == rim && (d2 > lod * lod * 0.6) == (far == 1) && d2 < 32000.0 && f.sphere(at, 3.6) {
+                    let two = s.kind == 1
+                    for q in 0..4 {
+                        let left = q % 2 == 0
+                        if left || !two {
+                            let front = q < 2
+                            let x = if two { 0.0f32 } else { (s.hw - 0.125) * (if left { 1.0f32 } else { -1.0f32 }) }
+                            let z = s.wb * 0.5 * (if front { 1.0f32 } else { -1.0f32 })
+                            let a = (if front { c.steer * (if two { 0.35f32 } else { 1.0f32 }) } else { 0.0f32 }) + (if left { 0.0f32 } else { PI })
+                            let sp = c.spin * (if left { 1.0f32 } else { -1.0f32 })
+                            let hub = M4.yaw(v3(x, s.wr + c.sus[q], z), a)
+                            let cs = cosf(sp) * s.wr
+                            let sn = sinf(sp) * s.wr
+                            let wide = s.wr * (if two && front { 0.70f32 } else if s.kind == 2 { 1.15f32 } else { 1.0f32 })
+                            let roll = M4.basis(v3(wide, 0.0, 0.0), v3(0.0, cs, sn), v3(0.0, -sn, cs), v3(0.0, 0.0, 0.0))
+                            push_row(mut r.inst, c.m.mul(hub).mul(roll), 0.0, 0.0, 0.0, 0.0)
+                            n += 1
+                        }
+                    }
                 }
             }
-        }
-        if n > 0 {
-            let b = Batch { r: if far == 1 { r.cm.wheel_far } else { r.cm.wheel }, base, n, vao: 3, prog: PR_PROP }
-            r.near.push(b)
-            b.r = r.cm.wheel_far
-            r.mirror.push(b)
+            if n > 0 {
+                let i = rim.to_u64()
+                let b = Batch { r: if far == 1 { r.cm.wheel_far[i] } else { r.cm.wheel[i] }, base, n, vao: 3, prog: PR_PROP }
+                r.near.push(b)
+                b.r = r.cm.wheel_far[i]
+                r.mirror.push(b)
+            }
         }
     }
     for kind in 1..3 {
