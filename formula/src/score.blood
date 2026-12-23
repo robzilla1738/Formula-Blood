@@ -1,0 +1,103 @@
+/// What is heard, and when: the film cues, the voices, the pit stop beat by beat.
+namespace formula
+
+/// Speaks a recorded line. A more important line cuts in; a lesser one is let go.
+pub fn Game.speak(mut g: Game, clip: u32, rank: u32) {
+    if g.talk_t > 0.10 && rank <= g.talk_rank { return }
+    if g.cues.len() >= 10 { return }
+    g.cues.push(Cue { clip, gain: if clip >= CL_N_OPEN_0 { 1.10 } else if clip >= CL_C_START_A { 0.95 } else { 0.74 }, pan: 0.0, rate: 1.0 })
+    g.talk_t = clip_time(clip) + 0.2
+    g.talk_rank = rank
+}
+
+/// True in the one frame when the clock passes `at`.
+fn Game.reached(g: Game, at: f32) -> bool { g.clock >= at && g.heard < at }
+
+/// Lines of the opening, shown under the pictures as they are spoken.
+pub fn opening(id: u32, k: u32) -> str {
+    match id * 3 + k {
+        0 => "A harbour town with a race track for a high street.", 1 => "The walls do not move.", 2 => "The sea is waiting.",
+        3 => "Autumn, old stone,", 4 => "and the fastest corners", 5 => "anyone has ever dared to draw.",
+        6 => "Two thousand lamps, a wet road,", 7 => "and a city that never once", 8 => "looks away.",
+        9 => "Seven kilometres of mountain, rain and pine.", 10 => "She takes something", 11 => "from everyone.",
+        12 => "Red rock, red dust, red sky.", 13 => "One long day in the desert,", _ => "and one car goes home first.",
+    }
+}
+
+/// Runs once a frame whatever the mode. Everything timed to the pictures is here.
+pub fn Game.score(mut g: Game, dt: f32) {
+    g.talk_t = fmax(g.talk_t - dt, 0.0)
+    if g.clock < g.heard || g.mode != g.heard_in {
+        g.heard = -0.001
+        g.heard_in = g.mode
+    }
+    if g.paused { return }
+    if g.mode == M_GRID {
+        if g.reached(0.05) { g.cue(CL_IMPACT_0, 1, 0.55, 0.0) }
+        if g.reached(0.9) { g.speak(CL_N_OPEN_0 + g.circuit, 5) }
+        if g.reached(CUT_1 - 0.45) { g.cue(CL_SWEEP_0, 2, 0.30, 0.0) }
+        if g.reached(CUT_2 - 0.45) { g.cue(CL_SWEEP_0, 2, 0.42, 0.0) }
+        if g.reached(CUT_2 + 1.0) { g.cue(CL_BLIP_0, 2, 0.30, -0.5) }
+        if g.reached(CUT_2 + 2.1) { g.cue(CL_GUN_0, 4, 0.20, 0.5) }
+        if g.reached(CUT_2 + 2.8) { g.cue(CL_HORN_0, 2, 0.22, 0.6) }
+        if g.reached(CUT_3 - 0.35) { g.cue(CL_SWEEP_0, 2, 0.36, 0.0) }
+        // Behind the visor there is only a pulse.
+        for k in 0u32..7 { if g.reached(CUT_3 + 0.15 + k.to_f32() * 0.92) { g.cue(CL_HEART, 1, 0.85, 0.0) } }
+        if g.reached(CUT_4 - 0.9) { g.speak(CL_E_READY, 5) }
+        if g.reached(GRID_SHOW - 2.75) { g.cue(CL_RISE, 1, 0.45, 0.0) }
+    }
+    if g.mode == M_PODIUM {
+        if g.reached(0.1) { g.cue(CL_ROAR_0, 3, 0.62, 0.0) }
+        if g.reached(0.5) { g.cue(CL_CONFETTI_0, 2, 0.30, 0.0) }
+        if g.reached(1.4) { g.speak(if g.race.cars[0].place == 1 { CL_E_WIN } else if g.race.cars[0].place <= 3 { CL_E_PODIUM } else if g.gained > 0 { CL_E_POINTS } else { CL_E_NONE }, 5) }
+        if g.reached(POD_1 + 0.05) { g.cue(CL_CONFETTI_0, 2, 0.75, 0.0) }
+        if g.reached(POD_1 + 0.3) { g.speak(CL_C_PODIUM, 6) }
+        if g.reached(POD_2 + 0.9) { g.cue(CL_ROAR_0, 3, 0.80, 0.0) }
+        if g.reached(POD_3 + 0.10) { g.cue(CL_POUR_0, 2, 0.75, -0.3) }
+        if g.reached(POD_3 + 0.55) { g.cue(CL_POUR_0, 2, 0.60, 0.35) }
+        if g.reached(POD_3 + 1.0) { g.cue(CL_ROAR_0, 3, 0.55, 0.0) }
+        if g.crowning() {
+            if g.reached(POD_4 + 0.2) { g.speak(CL_N_CHAMPION, 7) }
+            if g.reached(POD_4 + 4.4) && g.standing(g.team * 2) == 1 { g.speak(CL_E_TITLE, 7) }
+        }
+        if g.sky.night > 0.4 { for k in 0u32..9 { if g.reached(POD_1 + 1.0 + k.to_f32() * 2.3) { g.cue(CL_CRASH_0, 1, 0.16, g.rng.range(-0.7, 0.7)) } } }
+    }
+    if g.mode == M_DONE {
+        if g.reached(0.02) {
+            g.cue(CL_ROAR_0, 3, 0.80, 0.0)
+            g.cue(CL_IMPACT_0, 2, 0.50, 0.0)
+        }
+        if g.reached(0.35) && !g.race.solo { if g.race.cars[0].place == 1 { g.speak(CL_C_WIN, 6) } else { g.speak(if g.race.cars[0].place <= 3 { CL_E_PODIUM } else if g.race.cars[0].place <= 10 { CL_E_POINTS } else { CL_E_NONE }, 6) } }
+        if g.reached(2.4) { g.cue(CL_SWEEP_0, 2, 0.40, 0.0) }
+    }
+    if g.mode == M_RACE && g.race.cars.len() > 0 { g.stop_noises() }
+    // Weather far off, over the mountains.
+    if g.sky.rain > 0.1 && (g.mode == M_GRID || g.mode == M_RACE) {
+        g.storm_t -= dt
+        if g.storm_t < 0.0 {
+            if g.storm_t > -50.0 { g.cue(CL_THUNDER_0, 2, g.rng.range(0.10, 0.34), g.rng.range(-0.6, 0.6)) }
+            g.storm_t = g.rng.range(16.0, 38.0)
+        }
+    }
+    g.heard = g.clock
+}
+
+/// The stop is choreography, so its sounds are pinned to the same marks as the crew.
+fn Game.stop_noises(mut g: Game) {
+    let d = g.race.cars[0]
+    let k: f32 = if d.pit == 3 && d.pit_d > 0.1 { 1.0 - d.pit_t / d.pit_d } else { -1.0 }
+    let was = g.stop_k
+    g.stop_k = k
+    if k < 0.0 || was > k { return }
+    if was < 0.0 { was = 0.0 }
+    let much: f32 = if g.view == 0 { 0.62 } else { 0.50 }
+    if was < 0.03 && k >= 0.03 { g.cue(CL_JACK_1, 1, much * 0.55, 0.0) }
+    for q in 0u32..4 {
+        let pan: f32 = if q % 2 == 0 { -0.55 } else { 0.55 }
+        let at = lag(q)
+        if was < 0.075 - at && k >= 0.075 - at { g.cue(CL_GUN_0 + q, 1, much, pan) }
+        if was < 0.49 - at && k >= 0.49 - at { g.cue(CL_TYRE_0, 2, much * 0.9, pan) }
+        if was < 0.56 - at && k >= 0.56 - at { g.cue(CL_GUN_0 + (q + 2) % 4, 1, much, pan) }
+    }
+    if was < 0.86 && k >= 0.86 { g.cue(CL_JACK_0, 1, much * 1.2, 0.0) }
+}

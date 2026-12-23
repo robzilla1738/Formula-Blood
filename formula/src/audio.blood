@@ -24,7 +24,7 @@ pub struct Motor {
 }
 
 @derive(Copy)
-pub struct Voice { pub clip: u32 = 0, pub pos: f32 = 0.0, pub rate: f32 = 1.0, pub l: f32 = 0.0, pub r: f32 = 0.0, pub live: bool = false }
+pub struct Voice { pub clip: u32 = 0, pub pos: f32 = 0.0, pub rate: f32 = 1.0, pub l: f32 = 0.0, pub r: f32 = 0.0, pub live: bool = false, pub wide: f32 = 0.0 }
 
 /// A looping bed that fades toward a target level.
 @derive(Copy)
@@ -39,6 +39,13 @@ pub const BED_NITRO: u64 = 5
 pub const BED_SCRAPE: u64 = 6
 pub const BED_SQUEAL: u64 = 7
 pub const BED_WET: u64 = 8
+pub const BED_PLACE: u64 = 9
+pub const BED_CROWD: u64 = 10
+pub const BED_KERB: u64 = 11
+pub const BED_GRAVEL: u64 = 12
+pub const BED_HELI: u64 = 13
+const N_BEDS: u64 = 14
+const SLOTS: u64 = 160
 const HALL: u64 = 8192
 const CYCLE: u64 = 4096
 /// Revs a minute at the red line.
@@ -48,11 +55,11 @@ pub struct Synth {
     pub sr: f32
     pub k: f32
     pub data: Vec<f32>
-    pub first: [u32; 128]
-    pub count: [u32; 128]
+    pub first: [u32; 160]
+    pub count: [u32; 160]
     pub seed: u32
     pub motors: [Motor; 4]
-    pub beds: [Bed; 9]
+    pub beds: [Bed; 14]
     pub voices: [Voice; 20]
     pub hall: Vec<f32>
     pub hall_i: u64
@@ -62,6 +69,8 @@ pub struct Synth {
     pub hush: f32
     pub want_hush: f32
     pub muffle: [Svf; 2]
+    /// Everything else leans back while someone speaks.
+    pub duck: f32, pub want_duck: f32,
     pub limit: f32
     /// One full engine cycle of each bank: pulses on full throttle, then closed.
     pub fire: Vec<f32>
@@ -77,19 +86,19 @@ fn Synth.noise(mut s: Synth) -> f32 {
 }
 
 pub fn Synth.new(sr: f32) -> Synth {
-    let beds: [Bed; 9] = [Bed {}; 9]
-    let ids: [u32; 9] = [CL_CITY, CL_SEA, CL_RAIN, CL_ROAD, CL_WIND, CL_NITRO, CL_SCRAPE, CL_SQUEAL, CL_WETSLIDE]
-    for i in 0..9 { beds[i] = Bed { clip: ids[i], wide: i < 5 || i == 8 } }
+    let beds: [Bed; 14] = [Bed {}; 14]
+    let ids: [u32; 14] = [CL_CITY, CL_SEA, CL_RAIN, CL_ROAD, CL_WIND, CL_NITRO, CL_SCRAPE, CL_SQUEAL, CL_WETSLIDE, CL_PARK, CL_CROWD, CL_KERB, CL_GRAVEL, CL_HELI]
+    for i in 0..N_BEDS { beds[i] = Bed { clip: ids[i], wide: i < 5 || i >= 8 && i != 11 } }
     Synth {
-        sr, k: sr / 48000.0, data: [], first: [0; 128], count: [0; 128], seed: 9, motors: [Motor {}; 4], beds, voices: [Voice {}; 20],
-        hall: Vec.filled<f32>(HALL * 8, 0.0), hall_i: 0, hall_lp: [0.0; 8], wet: 0.1, want_wet: 0.1, hush: 1.0, want_hush: 1.0, muffle: [Svf {}; 2], limit: 1.0, fire: pulses(),
+        sr, k: sr / 48000.0, data: [], first: [0; 160], count: [0; 160], seed: 9, motors: [Motor {}; 4], beds, voices: [Voice {}; 20],
+        hall: Vec.filled<f32>(HALL * 8, 0.0), hall_i: 0, hall_lp: [0.0; 8], wet: 0.1, want_wet: 0.1, hush: 1.0, want_hush: 1.0, muffle: [Svf {}; 2], duck: 1.0, want_duck: 1.0, limit: 1.0, fire: pulses(),
         crowd: [Svf {}; 4], swell: [0.0; 4], want_crowd: 0.0, cheer: 0.0, kerb: 0.0, want_kerb: 0.0, grit: 0.0, want_grit: 0.0, beat: 0.0, speed: 0.0, low: [Svf {}; 2],
     }
 }
 
 /// Takes ownership of one recording, already at the output rate.
 pub fn Synth.clip(mut s: Synth, id: u32, x: [f32]) {
-    if id >= 128 { return }
+    if id.to_u64() >= SLOTS { return }
     s.first[id.to_u64()] = s.data.len().to_u32()
     s.count[id.to_u64()] = x.len().to_u32()
     for v in x { s.data.push(v) }
@@ -113,7 +122,17 @@ pub fn Synth.clip(mut s: Synth, id: u32, x: [f32]) {
 
 fn Synth.looped(s: Synth, clip: u32, pos: f32) -> f32 { s.at(clip, pos + 4800.0 * s.k) }
 
+/// How far apart the ears hear a clip, in samples: crowds are different people left and right, impacts merely open out.
+fn spread(clip: u32) -> f32 {
+    if clip >= CL_ROAR_0 && clip <= CL_ROAR_2 { 14400.0 } else if clip >= CL_CONFETTI_0 && clip <= CL_SWEEP_1 || clip == CL_THUNDER_0 || clip == CL_THUNDER_1 { 620.0 } else { 0.0 }
+}
+/// Menu sounds and film hits are not in the street, so nothing echoes them.
+fn is_dry(clip: u32) -> bool { clip >= CL_IMPACT_0 && clip <= CL_FIRE_1 || clip >= CL_E_READY }
+fn is_menu(clip: u32) -> bool { clip == CL_TICK_0 || clip == CL_TICK_1 || clip == CL_PRESS }
+
 pub fn Synth.play(mut s: Synth, clip: u32, gain: f32, pan: f32, rate: f32) {
+    // One person speaks at a time.
+    if clip >= CL_E_READY { for i in 0..20 { if s.voices[i].clip >= CL_E_READY { s.voices[i].live = false } } }
     let best: u64 = 0
     let oldest: f32 = -1.0
     for i in 0..20 {
@@ -127,7 +146,7 @@ pub fn Synth.play(mut s: Synth, clip: u32, gain: f32, pan: f32, rate: f32) {
         }
     }
     let p = clampf(pan, -1.0, 1.0)
-    s.voices[best] = Voice { clip, pos: 1.0, rate, l: gain * (1.0 - 0.7 * fmax(p, 0.0)), r: gain * (1.0 + 0.7 * fmin(p, 0.0)), live: true }
+    s.voices[best] = Voice { clip, pos: 1.0, rate, l: gain * (1.0 - 0.7 * fmax(p, 0.0)), r: gain * (1.0 + 0.7 * fmin(p, 0.0)), live: true, wide: spread(clip) * s.k }
 }
 
 /// Ten firings per two turns of the crank, five to a bank. No two cylinders breathe quite alike, and that
@@ -293,10 +312,27 @@ pub fn Synth.listen(mut s: Synth, p: [f32]) {
     s.beds[BED_SQUEAL].want_rate = 0.92 + slide * 0.20 + v * 0.12
     s.beds[BED_WET].want = slide * wet + v * wet * 0.45
     s.beds[BED_WET].want_rate = 0.85 + v * 0.35
-    s.want_crowd = p[12]
+    s.want_crowd = p[12] * 0.45
+    // The recorded stands, the place itself, and a helicopter for the aerial pictures.
+    s.beds[BED_CROWD].want = p[12] * 3.2
+    s.beds[BED_CROWD].want_rate = 1.0 + p[36] * 0.03
+    let place = p[43].to_u32()
+    if place > 0 && s.beds[BED_PLACE].clip != place {
+        s.beds[BED_PLACE].want = 0.0
+        if s.beds[BED_PLACE].gain < 0.01 {
+            s.beds[BED_PLACE].clip = place
+            s.beds[BED_PLACE].pos = 0.0
+        }
+    } else { s.beds[BED_PLACE].want = p[44] }
+    s.beds[BED_HELI].want = p[46]
+    s.beds[BED_KERB].want = p[37] * 0.85
+    s.beds[BED_KERB].want_rate = 0.55 + v * 0.65
+    s.beds[BED_GRAVEL].want = p[38] * 0.95
+    s.beds[BED_GRAVEL].want_rate = 0.80 + v * 0.35
+    s.want_duck = if p[45] > 0.5 { 0.60 } else { 1.0 }
     s.cheer = p[36]
-    s.want_kerb = p[37]
-    s.want_grit = p[38]
+    s.want_kerb = p[37] * 0.55
+    s.want_grit = p[38] * 0.4
     s.want_wet = p[39]
     let n = p[47].to_u32()
     if mode < 99 {
@@ -344,7 +380,7 @@ pub fn Synth.render(mut s: Synth, mut out: [f32]) {
                 l += c.0 * s.want_crowd
                 r += c.1 * s.want_crowd
             }
-            for k in 0..9 {
+            for k in 0..N_BEDS {
                 let b = s.beds[k]
                 b.gain += (b.want - b.gain) * ease * (if k < 5 { 0.05f32 } else { 0.22f32 })
                 if b.gain > 0.0015 {
@@ -369,14 +405,19 @@ pub fn Synth.render(mut s: Synth, mut out: [f32]) {
                 }
                 s.beds[k] = b
             }
+            s.duck += (s.want_duck - s.duck) * ease * 0.10
+            l *= s.duck
+            r *= s.duck
+            let front: f32 = 0.0
             for k in 0..20 {
                 if s.voices[k].live {
                     let v = s.voices[k]
                     let x = s.at(v.clip, v.pos)
-                    let dry = v.clip >= CL_MOVE && v.clip <= CL_LOSE || v.clip >= CL_RADIO_START
-                    l += x * v.l
-                    r += x * v.r
-                    if !dry { send += x * (v.l + v.r) * 0.55 }
+                    if is_menu(v.clip) { front += x * v.l } else {
+                        l += x * v.l
+                        r += (if v.wide > 0.0 { s.at(v.clip, v.pos + v.wide) } else { x }) * v.r
+                        if !is_dry(v.clip) { send += x * (v.l + v.r) * 0.55 }
+                    }
                     v.pos += v.rate
                     if v.pos + 4.0 >= s.count[v.clip.to_u64()].to_f32() { v.live = false }
                     s.voices[k] = v
@@ -406,8 +447,8 @@ pub fn Synth.render(mut s: Synth, mut out: [f32]) {
                 l = s.muffle[0].run(l, f, 1.3) * (0.25 + 0.75 * s.hush)
                 r = s.muffle[1].run(r, f, 1.3) * (0.25 + 0.75 * s.hush)
             }
-            l *= 0.86
-            r *= 0.86
+            l = (l + front) * 0.86
+            r = (r + front) * 0.86
             let peak = fmax(absf(l), absf(r))
             let want = if peak > 0.80 { 0.80 / peak } else { 1.0f32 }
             s.limit = if want < s.limit { s.limit + (want - s.limit) * 0.10 } else { s.limit + (want - s.limit) * 0.00012 }
@@ -425,23 +466,39 @@ pub fn Synth.render(mut s: Synth, mut out: [f32]) {
 pub fn Game.cue(mut g: Game, base: u32, n: u32, gain: f32, pan: f32) {
     if g.cues.len() >= 10 { return }
     let k = if n > 1 { (g.rng.f() * n.to_f32() * 0.999).to_u32() } else { 0u32 }
-    let rate = if base >= CL_MOVE && base <= CL_LOSE || base >= CL_RADIO_START { 1.0f32 } else { g.rng.range(0.93, 1.07) }
+    let rate = if is_dry(base) { 1.0f32 } else { g.rng.range(0.93, 1.07) }
     g.cues.push(Cue { clip: base + k, gain, pan, rate })
 }
 
 /// Music for the current moment; the page plays the file, the game decides which and how loud.
 fn Game.song(g: Game) -> u32 {
-    if g.mode < M_GRID { return MU_GARAGE }
-    if g.mode == M_DONE { return MU_FINAL }
-    match g.circuit { 0 => MU_HEAT, 1 => MU_GOLD, 2 => MU_NEON, 3 => MU_RAIN, _ => MU_DRIFT }
+    if g.mode == M_PODIUM { return MU_PODIUM }
+    if g.mode == M_TITLE || g.mode == M_GARAGE { return MU_TITLE }
+    MU_BASTION + g.circuit
 }
+/// The sound of each place with nobody racing in it.
+fn place_clip(id: u32) -> u32 { match id { 0 => CL_HARBOUR, 1 => CL_PARK, 2 => CL_CITY, 3 => CL_FOREST, _ => CL_DESERT } }
 
 /// Describes this moment to the mixer. One-shots are consumed.
 pub fn Game.sound(mut g: Game, mut o: [f32]) {
     for k in 0..96 { o[k] = 0.0 }
     o[15] = 1.0
     let n = g.cues.len()
-    let out = g.mode >= M_GRID && g.race.cars.len() > 0
+    // Out of doors: the place, the stands, and a helicopter behind the aerial shots.
+    let outdoors = g.mode == M_GRID || g.mode == M_RACE || g.mode == M_DONE || g.mode == M_PODIUM
+    if outdoors {
+        o[43] = place_clip(g.circuit).to_f32()
+        o[44] = match g.mode { 2 => 0.85f32, 3 => 0.40f32, 4 => 0.45f32, _ => 0.50f32 }
+    }
+    if g.mode == M_GRID { o[46] = if g.clock < CUT_2 { 0.26 } else if g.clock < CUT_3 { 0.07 } else { 0.02 } }
+    if g.mode == M_PODIUM {
+        o[0] = 6.0
+        o[12] = 0.24
+        o[36] = 1.0
+        o[39] = 0.14
+    }
+    o[45] = if g.talk_t > 0.15 && !g.paused { 1.0 } else { 0.0 }
+    let out = (g.mode == M_GRID || g.mode == M_RACE || g.mode == M_DONE) && g.race.cars.len() > 0
     if out {
         let c = g.race.cars[0].car
         let speed = absf(c.speed())
@@ -515,10 +572,14 @@ pub fn Game.sound(mut g: Game, mut o: [f32]) {
         }
     } else { o[39] = 0.10 }
     // Music gives way to the engines once the lights are out.
-    let base: f32 = match g.mode { 0 => 0.60, 1 => 0.50, 2 => 0.42, 3 => 0.20, _ => 0.36 }
+    let last = g.mode == M_RACE && g.race.cars.len() > 0 && !g.race.solo && g.race.cars[0].lap == g.race.laps
+    let base: f32 = match g.mode { 0 => 0.46, 1 => 0.40, 2 => 0.52, 3 => if last { 0.30 } else { 0.19 }, 4 => 0.42, 5 => 0.80, _ => 0.72 }
+    // Behind the visor the music goes under water.
+    let visor = g.mode == M_GRID && g.clock > CUT_3 && g.clock < CUT_4
+    if g.talk_t > 0.15 { base *= 0.55 }
     o[40] = g.song().to_f32()
     o[41] = base * (if g.paused { 0.6f32 } else { 1.0f32 })
-    o[42] = if g.paused { 500.0 } else { 20000.0 }
+    o[42] = if g.paused { 500.0 } else if visor { 320.0 } else { 20000.0 }
     o[47] = n.to_f32()
     for k in 0..n {
         let q = 48 + k * 4
@@ -547,7 +608,7 @@ pub fn Game.noises(mut g: Game, dt: f32) {
     }
     if g.race.cars[0].car.flap > 0.5 != g.was_wing {
         g.was_wing = !g.was_wing
-        g.cue(CL_WHOOSH_0, 3, if g.was_wing { 0.35 } else { 0.18 }, 0.0)
+        g.cue(CL_FLAP, 1, if g.was_wing { 0.62 } else { 0.34 }, 0.0)
     }
     // Air displaced by a car going past.
     let side = c.left()

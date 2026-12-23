@@ -50,7 +50,7 @@ SFX = {  # name: (takes, seconds, loop, prompt)
  'sweep': (4, 1.4, 0, 'Fast dark cinematic transition whoosh with low end and a crisp airy tail, clean, broadcast graphics.'),
  'beep': (3, .8, 0, 'Starting light relay, single solid heavy electrical clunk with a short low electronic tone, precise, tense.'),
  'drop': (3, 1.6, 0, 'Single heavy drop of thick liquid falling into a deep still pool, intimate, resonant, cinematic reverb, dark.'),
- 'tick': (3, .4, 0, 'Premium racing game menu tick, tiny precise carbon click, dry, soft.'),
+ 'tick': (3, .5, 0, 'Premium racing game menu tick, tiny precise carbon click, dry, soft.'),
  'press': (3, .9, 0, 'Premium racing game menu confirm, tight carbon latch snap with a deep short sub thump, expensive, dry.'),
  'fire': (4, 4.5, 0, 'Formula racing car V10 engine fired up by an external starter in a garage, whirring spin then a violent barking ignition and a high frantic idle, close, no music, no voices.'),
  'blip': (4, 2.0, 0, 'Formula racing car V10 engine, one savage throttle blip in the pit lane, screaming up to very high revs and dropping instantly, close, no music.'),

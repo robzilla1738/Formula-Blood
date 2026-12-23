@@ -64,6 +64,7 @@ pub fn vm_step(h: u64, input: [f32]) -> u32 {
     g.read_input(input)
     if !g.paused { g.t += dt }
     if !g.free { g.update(dt) }
+    g.score(dt)
     g.r.inst.clear()
     g.r.near.clear()
     g.r.cast.clear()

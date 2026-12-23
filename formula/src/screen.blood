@@ -99,7 +99,8 @@ pub fn Game.menu(mut g: Game) {
     if g.session == S_SEASON && g.round < 5 { g.circuit = g.round }
     if was != g.circuit * 100 + g.team * 10 + g.session + g.level * 1000 + g.assist * 10000 {
         g.dirty = true
-        g.cue(CL_MOVE, 1, 0.8, 0.0)
+        g.cue(CL_TICK_0, 2, 0.9, 0.0)
+        if g.team != was / 10 % 10 { g.cue(CL_BLIP_0, 2, 0.24, 0.0) }
     }
     if g.clock > 0.3 && (p.ok || hit == 12) {
         if g.session == S_SEASON && g.round >= 5 {
@@ -107,11 +108,12 @@ pub fn Game.menu(mut g: Game) {
             g.points = [0; 20]
             g.dirty = true
             g.circuit = 0
-            g.cue(CL_OK, 1, 0.8, 0.0)
+            g.cue(CL_PRESS, 1, 0.8, 0.0)
             return
         }
-        g.cue(CL_OK, 1, 0.9, 0.0)
-        g.cue(CL_IGNITE, 1, 0.8, 0.0)
+        g.cue(CL_PRESS, 1, 0.9, 0.0)
+        g.cue(CL_FIRE_1, 1, 0.55, 0.0)
+        g.cue(CL_SWEEP_0, 2, 0.4, 0.0)
         g.mode = M_LOAD
         g.clock = 0.0
     }
@@ -474,9 +476,16 @@ fn Game.draw_grid(mut g: Game, w: f32, h: f32, u: f32) {
     fade(mut g.r.hud, 0.0, h - 280.0 * u, w, 280.0 * u, INK, 0.0, 0.86 * a, false)
     let y = h - 150.0 * u
     if e < CUT_2 {
-        write(mut g.r.hud, if g.session == S_SEASON { joined(joined("ROUND ", number(g.round + 1)), " OF 5") } else { track_line(g.circuit) }, mx, y - 28.0 * u, 13.0 * u, RED, a, 0.0, 1.0, 0.0)
+        let laps = joined(joined("   ", number(g.race.laps.to_u32())), " LAPS")
+        write(mut g.r.hud, joined(if g.session == S_SEASON { joined(joined("ROUND ", number(g.round + 1)), " OF 5") } else { track_line(g.circuit) }, laps), mx, y - 28.0 * u, 13.0 * u, RED, a, 0.0, 1.0, 0.0)
         fitted(mut g.r.hud, track_name(g.circuit), mx - 2.0 * u, y, 62.0 * u, w - mx * 2.0 - (if tall { 0.0 } else { 260.0 * u }), WHITE, a, 0.20)
-        write(mut g.r.hud, joined(number(g.race.laps.to_u32()), " LAPS"), mx, y + 82.0 * u, 13.0 * u, WHITE, a, 0.0, 0.0, 0.0)
+        // The line being spoken.
+        let part = clip_time(CL_N_OPEN_0 + g.circuit) * 0.31
+        let q = (e - 1.0) / part
+        if q > 0.0 && q < 3.0 {
+            let f = fract(q)
+            write(mut g.r.hud, opening(g.circuit, q.to_u32()), mx, y + 82.0 * u, 16.0 * u, WHITE, a * sat(f * 6.0) * sat((1.0 - f) * 9.0), 0.0, 0.0, 0.0)
+        }
         if tall { plan(mut g.r.hud, g.map, mx, 60.0 * u, 260.0 * u, 260.0 * u, 5.0 * u, RED, a) } else { plan(mut g.r.hud, g.map, w - mx - 210.0 * u, h - 262.0 * u, 210.0 * u, 210.0 * u, 5.0 * u, RED, a) }
         return
     }
