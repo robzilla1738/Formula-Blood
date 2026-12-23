@@ -1,0 +1,127 @@
+/// The renderer's side of the wire: Blood writes GPU commands as words, and the page replays them.
+/// Nothing here knows about the browser; `web/host.js` is the only reader.
+namespace formula
+
+pub struct Gfx { pub c: Vec<u32> }
+
+pub const T_2D: u32 = 0
+pub const T_ARRAY: u32 = 1
+pub const T_3D: u32 = 2
+pub const T_CUBE: u32 = 3
+
+// Texture formats understood by the host.
+pub const F_RGBA8: u32 = 0
+pub const F_SRGB8: u32 = 1
+pub const F_HDR: u32 = 2
+pub const F_R11: u32 = 3
+pub const F_Z24: u32 = 4
+pub const F_RGBA32F: u32 = 5
+pub const F_R8: u32 = 6
+pub const F_SHADOW: u32 = 7
+
+// Sampling flags.
+pub const S_LINEAR: u32 = 1
+pub const S_MIPS: u32 = 2
+pub const S_REPEAT: u32 = 4
+
+// Fixed-function state bits.
+pub const ST_DEPTH: u32 = 1
+pub const ST_WRITE: u32 = 2
+pub const ST_CULL: u32 = 4
+pub const ST_ALPHA: u32 = 8
+pub const ST_ADD: u32 = 16
+pub const ST_FRONT: u32 = 32
+pub const ST_OFFSET: u32 = 64
+pub const ST_LEQUAL: u32 = 128
+pub const ST_NOCOLOR: u32 = 256
+
+pub fn append(mut v: Vec<u32>, xs: [u32]) {
+    v.reserve(xs.len())
+    for x in xs { v.push(x) }
+}
+
+@inline pub fn Gfx.f(mut g: Gfx, x: f32) { g.c.push(x.to_bits()) }
+
+pub fn Gfx.words(mut g: Gfx, op: u32, xs: [u32]) {
+    g.c.push(op)
+    for x in xs { g.c.push(x) }
+}
+
+pub fn Gfx.text(mut g: Gfx, s: str) {
+    let b: [u8] = s
+    let n = b.len()
+    g.c.push(n.to_u32())
+    let i: u64 = 0
+    while i < n {
+        let w: u32 = 0
+        for k in 0..4 {
+            if i + k < n { w = w | (b[i + k].to_u32() << (k.to_u32() * 8)) }
+        }
+        g.c.push(w)
+        i += 4
+    }
+}
+
+/// Compiles a program from a shared prelude and two bodies.
+pub fn Gfx.program(mut g: Gfx, id: u32, defs: str, vs: str, fs: str) {
+    g.words(1, [id])
+    g.text(defs)
+    g.text(vs)
+    g.text(fs)
+}
+
+/// Allocates texture storage. `levels` 0 means a full chain.
+pub fn Gfx.texture(mut g: Gfx, id: u32, kind: u32, fmt: u32, w: u32, h: u32, d: u32, levels: u32, flags: u32) {
+    g.words(2, [id, kind, fmt, w, h, d, levels, flags])
+}
+/// Uploads texels to one layer or slice range of level 0; `n` words follow.
+pub fn Gfx.tex_head(mut g: Gfx, id: u32, w: u32, h: u32, z: u32, d: u32, n: u64) {
+    g.words(3, [id, w, h, z, d, n.to_u32()])
+}
+pub fn Gfx.tex_u32(mut g: Gfx, id: u32, w: u32, h: u32, z: u32, data: [u32]) {
+    g.tex_head(id, w, h, z, 1, data.len())
+    append(mut g.c, data)
+}
+pub fn Gfx.mips(mut g: Gfx, id: u32) { g.words(4, [id]) }
+
+/// A framebuffer over existing textures. `depth` 0 means none; `ms` above 1 makes its own
+/// multisampled buffers and `color` names the format source.
+pub fn Gfx.target(mut g: Gfx, id: u32, color: u32, layer: u32, depth: u32, dlayer: u32, ms: u32, w: u32, h: u32) {
+    g.words(5, [id, color, layer, depth, dlayer, ms, w, h])
+}
+pub fn Gfx.bind_target(mut g: Gfx, id: u32, w: u32, h: u32) { g.words(6, [id, w, h]) }
+pub fn Gfx.clear(mut g: Gfx, mask: u32) { g.words(7, [mask]) }
+pub fn Gfx.resolve(mut g: Gfx, src: u32, dst: u32, w: u32, h: u32) { g.words(8, [src, dst, w, h]) }
+
+/// Creates or replaces a buffer. `kind` 0 vertex, 1 index, 2 uniform.
+pub fn Gfx.buffer_u32(mut g: Gfx, id: u32, kind: u32, data: [u32]) {
+    g.words(9, [id, kind, data.len().to_u32()])
+    append(mut g.c, data)
+}
+pub fn Gfx.buffer_f32(mut g: Gfx, id: u32, kind: u32, data: [f32]) {
+    g.words(9, [id, kind, data.len().to_u32()])
+    g.c.reserve(data.len())
+    for x in data { g.c.push(x.to_bits()) }
+}
+/// A vertex layout: attributes are (location, size, type, normalized, offset) with one stride.
+/// Types: 0 f32, 1 u8, 2 i8.
+pub fn Gfx.vao(mut g: Gfx, id: u32, vb: u32, ib: u32, stride: u32, attrs: [u32]) {
+    g.words(10, [id, vb, ib, stride, (attrs.len() / 5).to_u32()])
+    append(mut g.c, attrs)
+}
+pub fn Gfx.use_program(mut g: Gfx, id: u32) { g.words(11, [id]) }
+pub fn Gfx.bind_tex(mut g: Gfx, unit: u32, id: u32) { g.words(12, [unit, id]) }
+pub fn Gfx.bind_ubo(mut g: Gfx, slot: u32, id: u32) { g.words(13, [slot, id]) }
+pub fn Gfx.state(mut g: Gfx, bits: u32) { g.words(14, [bits]) }
+/// Four per-draw floats, read in shaders as `D[slot]`.
+pub fn Gfx.d(mut g: Gfx, slot: u32, x: f32, y: f32, z: f32, w: f32) {
+    g.words(15, [slot, x.to_bits(), y.to_bits(), z.to_bits(), w.to_bits()])
+}
+pub fn Gfx.draw(mut g: Gfx, vao: u32, first: u32, count: u32, inst: u32) {
+    if count > 0 && inst > 0 { g.words(16, [vao, first, count, inst]) }
+}
+/// Attribute-less triangles; the vertex shader builds everything from `gl_VertexID`.
+pub fn Gfx.draw_none(mut g: Gfx, count: u32, inst: u32) {
+    if count > 0 && inst > 0 { g.words(17, [count, inst]) }
+}
+pub fn Gfx.fullscreen(mut g: Gfx) { g.draw_none(3, 1) }

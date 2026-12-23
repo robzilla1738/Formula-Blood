@@ -1,0 +1,157 @@
+/// Turns a distance function into a smooth mesh (surface nets, then a projection step onto the
+/// true surface). Car bodies and people are sculpted this way. Shapes must be symmetric in x.
+namespace formula
+
+pub fn smin(a: f32, b: f32, k: f32) -> f32 {
+    let h = fmax(k - absf(a - b), 0.0) / k
+    fmin(a, b) - h * h * k * 0.25
+}
+pub fn smax(a: f32, b: f32, k: f32) -> f32 { -smin(-a, -b, k) }
+pub fn sq(x: f32) -> f32 { x * x }
+
+/// A rounded cone between two points.
+pub fn limb(p: V3, a: V3, b: V3, ra: f32, rb: f32) -> f32 {
+    let ab = b.sub(a)
+    let t = clampf(p.sub(a).dot(ab) / ab.len2(), 0.0, 1.0)
+    p.sub(a.mad(ab, t)).length() - mix(ra, rb, t)
+}
+pub fn ellip(p: V3, c: V3, r: V3) -> f32 {
+    let q = p.sub(c)
+    let k0 = v3(q.x / r.x, q.y / r.y, q.z / r.z).length()
+    let k1 = v3(q.x / (r.x * r.x), q.y / (r.y * r.y), q.z / (r.z * r.z)).length()
+    if k1 < 0.0001 { return -fmin(r.x, fmin(r.y, r.z)) }
+    k0 * (k0 - 1.0) / k1
+}
+
+/// Octahedral normal packed in the two uv floats, so reflections stay free of banding.
+fn oct_u(n: V3) -> (f32, f32) {
+    let s = absf(n.x) + absf(n.y) + absf(n.z)
+    let x = n.x / s
+    let y = n.y / s
+    if n.z >= 0.0 { return (x, y) }
+    ((1.0 - absf(y)) * (if x >= 0.0 { 1.0f32 } else { -1.0f32 }), (1.0 - absf(x)) * (if y >= 0.0 { 1.0f32 } else { -1.0f32 }))
+}
+
+pub fn un_oct(u: f32, v: f32) -> V3 {
+    let z = 1.0 - absf(u) - absf(v)
+    let t = fmax(-z, 0.0)
+    v3(u + (if u >= 0.0 { -t } else { t }), v + (if v >= 0.0 { -t } else { t }), z).norm()
+}
+
+fn min_u(a: u32, b: u32) -> u32 { if a < b { a } else { b } }
+
+pub fn surface(mut m: Mesh, lo: V3, hi: V3, cell: f32, soft: f32, f: |V3| -> f32, paint: |V3, V3| -> u32) {
+    // The grid is symmetric about x = 0; half is evaluated and the rest mirrored.
+    let hx = ((hi.x) / cell).to_u32() + 2
+    let nx = hx * 2 + 1
+    let ny = ((hi.y - lo.y) / cell).to_u32() + 2
+    let nz = ((hi.z - lo.z) / cell).to_u32() + 2
+    let d: Vec<f32> = Vec.filled<f32>((nx * ny * nz).to_u64(), 0.0)
+    // Whole blocks far from the surface keep one estimate; only the skin is sampled in full.
+    let bs: u32 = 4
+    for kb in 0..(nz + bs - 1) / bs {
+        for jb in 0..(ny + bs - 1) / bs {
+            for ib in 0..(hx + bs) / bs {
+                let o = v3((ib * bs).to_f32(), (jb * bs).to_f32(), (kb * bs).to_f32()).add(v3(1.5, 1.5, 1.5)).scale(cell)
+                let mid = f(v3(o.x, lo.y + o.y, lo.z + o.z))
+                let far = absf(mid) > cell * 7.0
+                for k in kb * bs..min_u(kb * bs + bs, nz) {
+                    for j in jb * bs..min_u(jb * bs + bs, ny) {
+                        let row = (k * ny + j) * nx
+                        for i in ib * bs..min_u(ib * bs + bs, hx + 1) {
+                            let v = if far { mid } else { f(v3(i.to_f32() * cell, lo.y + j.to_f32() * cell, lo.z + k.to_f32() * cell)) }
+                            d[(row + hx + i).to_u64()] = v
+                            d[(row + hx - i).to_u64()] = v
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let id: Vec<u32> = Vec.filled<u32>((nx * ny * nz).to_u64(), 0xffffffff)
+    let e = cell * 0.22
+    for k in 0..nz - 1 {
+        for j in 0..ny - 1 {
+            for i in 0..nx - 1 {
+                let b = (k * ny + j) * nx + i
+                let c: [f32; 8] = [0.0; 8]
+                let inside: u32 = 0
+                for q in 0u32..8 {
+                    let o = (q & 1) + ((q >> 1) & 1) * nx + (q >> 2) * nx * ny
+                    c[q.to_u64()] = d[(b + o).to_u64()]
+                    if c[q.to_u64()] < 0.0 { inside += 1 }
+                }
+                if inside > 0 && inside < 8 {
+                    let s = v3(0.0, 0.0, 0.0)
+                    let n: f32 = 0.0
+                    for ax in 0u32..3 {
+                        for q in 0u32..8 {
+                            if (q >> ax) & 1 == 0 {
+                                let a0 = c[q.to_u64()]
+                                let a1 = c[(q | (1u32 << ax)).to_u64()]
+                                if (a0 < 0.0) != (a1 < 0.0) {
+                                    let t = a0 / (a0 - a1)
+                                    let p: [f32; 3] = [(q & 1).to_f32(), ((q >> 1) & 1).to_f32(), (q >> 2).to_f32()]
+                                    p[ax.to_u64()] = t
+                                    s = s.add(v3(p[0], p[1], p[2]))
+                                    n += 1.0
+                                }
+                            }
+                        }
+                    }
+                    let p = v3((i.to_f32() - hx.to_f32() + s.x / n) * cell, lo.y + (j.to_f32() + s.y / n) * cell, lo.z + (k.to_f32() + s.z / n) * cell)
+                    let g = v3(0.0, 0.0, 0.0)
+                    for _ in 0..2 {
+                        g = v3(
+                            f(v3(p.x + e, p.y, p.z)) - f(v3(p.x - e, p.y, p.z)),
+                            f(v3(p.x, p.y + e, p.z)) - f(v3(p.x, p.y - e, p.z)),
+                            f(v3(p.x, p.y, p.z + e)) - f(v3(p.x, p.y, p.z - e)),
+                        )
+                        let l = fmax(g.length() / (2.0 * e), 0.2)
+                        p = p.mad(g.norm(), -clampf(f(p) / l, -cell * 0.5, cell * 0.5))
+                    }
+                    // Panels take their normal over a hand's width, so highlights run clean along them.
+                    if soft > 0.0 {
+                        let w = v3(
+                            f(v3(p.x + soft, p.y, p.z)) - f(v3(p.x - soft, p.y, p.z)),
+                            f(v3(p.x, p.y + soft, p.z)) - f(v3(p.x, p.y - soft, p.z)),
+                            f(v3(p.x, p.y, p.z + soft)) - f(v3(p.x, p.y, p.z - soft)),
+                        ).norm()
+                        if w.dot(g.norm()) > 0.80 { g = w }
+                    }
+                    let nn = g.norm()
+                    let uv = oct_u(nn)
+                    m.tint = paint(p, nn)
+                    id[b.to_u64()] = m.vert(p, nn, uv.0, uv.1)
+                }
+            }
+        }
+    }
+    let step: [u32; 3] = [1, nx, nx * ny]
+    for k in 1..nz - 1 {
+        for j in 1..ny - 1 {
+            for i in 1..nx - 1 {
+                let b = (k * ny + j) * nx + i
+                let a0 = d[b.to_u64()]
+                for ax in 0..3 {
+                    let a1 = d[(b + step[ax]).to_u64()]
+                    if (a0 < 0.0) != (a1 < 0.0) {
+                        let u = step[(ax + 1) % 3]
+                        let v = step[(ax + 2) % 3]
+                        let q0 = id[(b - u - v).to_u64()]
+                        let q1 = id[(b - v).to_u64()]
+                        let q2 = id[b.to_u64()]
+                        let q3 = id[(b - u).to_u64()]
+                        if a0 < 0.0 {
+                            m.tri(q0, q1, q2)
+                            m.tri(q0, q2, q3)
+                        } else {
+                            m.tri(q0, q2, q1)
+                            m.tri(q0, q3, q2)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

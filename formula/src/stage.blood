@@ -1,0 +1,568 @@
+/// What a race is staged with: pits, stands, gantries, bridges, posts, and the town or wood behind them.
+/// Each piece is modelled about the origin, facing +z with +x along the track, then set in place.
+namespace formula
+
+const BONE_W: u32 = 0xffece8e4
+const INK_W: u32 = 0xff1a1614
+fn blood_red() -> u32 { rgba(0.72, 0.055, 0.045, 1.0) }
+
+fn World.board(mut w: World, a: V3, r: V3, u: V3, wide: f32, high: f32, brand: u32, style: u32) {
+    w.mesh.set(mat4b(M_BOARD, brand, style, 0), rgba(wide / high / 32.0, 0.0, 0.0, 1.0))
+    w.mesh.quad_uv(a, a.mad(r, wide), a.mad(r, wide).mad(u, high), a.mad(u, high), 0.0, 0.0, wide / high, 1.0)
+}
+
+const X1: V3 = V3 { x: 1.0, y: 0.0, z: 0.0 }
+const Y1: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }
+
+/// Seats, people, roof. Returns how deep it is.
+fn World.grandstand(mut w: World, wide: f32, rows: u32, roofed: bool, seed: u32) -> f32 {
+    let half = wide * 0.5
+    let rise: f32 = 0.44
+    let deep: f32 = 0.84
+    let base: f32 = 1.7
+    let d = rows.to_f32() * deep + 1.2
+    let top = base + rows.to_f32() * rise
+    // Podium with boards along its foot.
+    w.mesh.tex(L_CONCRETE, 6, 0xffc4c0bc)
+    w.mesh.quad(v3(-half, -2.0, 0.0), v3(half, -2.0, 0.0), v3(half, base, 0.0), v3(-half, base, 0.0))
+    w.mesh.quad(v3(-half, base, 0.0), v3(half, base, 0.0), v3(half, base, -1.2), v3(-half, base, -1.2))
+    let n = (wide / 7.0).to_u32()
+    for k in 0..n { w.board(v3(-half + (k.to_f32() + 0.5) * wide / n.to_f32() - 3.3, base - 1.25, 0.03), X1, Y1, 6.6, 1.1, (seed + k * 3) % 10, 0) }
+    // Rail.
+    w.mesh.set(mat4b(M_PAINT, 0, 0, 0), BONE_W)
+    w.mesh.aabb(v3(-half, base + 1.0, -0.12), v3(half, base + 1.06, -0.06), ALL)
+    for r in 0..rows {
+        let y = base + r.to_f32() * rise
+        let z = -1.2 - r.to_f32() * deep
+        w.mesh.tex(L_CONCRETE, 6, 0xffb8b4b0)
+        w.mesh.quad(v3(-half, y, z), v3(half, y, z), v3(half, y + rise, z), v3(-half, y + rise, z))
+        w.mesh.quad(v3(-half, y + rise, z), v3(half, y + rise, z), v3(half, y + rise, z - deep), v3(-half, y + rise, z - deep))
+        w.mesh.set(mat4b(M_CROWD, seed, r, 0), 0xffffffff)
+        w.mesh.quad_uv(v3(-half + 0.3, y + rise, z - 0.42), v3(half - 0.3, y + rise, z - 0.42), v3(half - 0.3, y + rise + 1.62, z - 0.42), v3(-half + 0.3, y + rise + 1.62, z - 0.42), 0.3, 0.0, wide - 0.3, 1.62)
+    }
+    // Flanks and back.
+    w.mesh.tex(L_METAL, 6, 0xffd8d4d0)
+    for q in 0..2 {
+        let x: f32 = if q == 0 { half } else { -half }
+        let a = v3(x, -2.0, 0.0)
+        let b = v3(x, -2.0, -d)
+        let c = v3(x, top + 1.1, -d)
+        let e = v3(x, base + 0.6, 0.0)
+        w.mesh.quad(a, b, c, e)
+        w.mesh.quad(e, c, b, a)
+    }
+    w.mesh.quad(v3(half, -2.0, -d), v3(-half, -2.0, -d), v3(-half, top + 1.4, -d), v3(half, top + 1.4, -d))
+    w.mesh.quad(v3(-half, top, -d + 0.02), v3(half, top, -d + 0.02), v3(half, top + 1.4, -d + 0.02), v3(-half, top + 1.4, -d + 0.02))
+    w.mesh.set(mat4b(M_PAINT, 0, 0, 0), blood_red())
+    w.mesh.aabb(v3(-half - 0.1, top + 1.4, -d - 0.1), v3(half + 0.1, top + 1.75, -d + 0.1), ALL)
+    if roofed {
+        let y0 = top + 4.0
+        let y1 = top + 5.6
+        let z0 = -d - 1.4
+        let z1 = -d * 0.12
+        // A thin blade of a roof on raking masts.
+        w.mesh.set(mat4b(M_PAINT, 0, 0, 0), BONE_W)
+        let a = v3(-half - 1.0, y0, z0)
+        let b = v3(half + 1.0, y0, z0)
+        let c = v3(half + 1.0, y1, z1)
+        let e = v3(-half - 1.0, y1, z1)
+        let t = v3(0.0, 0.28, 0.0)
+        w.mesh.quad(a, b, c, e)
+        w.mesh.quad(e.add(t), c.add(t), b.add(t), a.add(t))
+        w.mesh.quad(b, a, a.add(t), b.add(t))
+        w.mesh.quad(c, b, b.add(t), c.add(t))
+        w.mesh.quad(a, e, e.add(t), a.add(t))
+        w.mesh.set(mat4b(M_PAINT, 0, 0, 0), blood_red())
+        w.mesh.aabb(v3(-half - 1.02, y1 - 0.25, z1 - 0.05), v3(half + 1.02, y1 + 0.55, z1 + 0.10), ALL)
+        let m = (wide / 9.0).to_u32() + 1
+        for k in 0..m + 1 {
+            let x = mix(-half + 0.4, half - 0.4, k.to_f32() / m.to_f32())
+            w.mesh.tex(L_METAL, 8, 0xffe4e0dc)
+            w.mesh.tube(v3(x, -2.0, -d - 0.5), v3(x, y0 + 3.0, -d - 1.6), 0.20, 0.13, 10, false)
+            w.mesh.tube(v3(x, y0 + 2.9, -d - 1.6), v3(x, y1 + 0.3, z1 - 0.8), 0.035, 0.035, 6, false)
+            w.mesh.tube(v3(x, y0 + 2.9, -d - 1.6), v3(x, mix(y0, y1, 0.5) + 0.3, (z0 + z1) * 0.5), 0.035, 0.035, 6, false)
+            w.mesh.tube(v3(x, y0 - 0.12, z0 + 0.3), v3(x, y1 - 0.12, z1 - 0.3), 0.10, 0.07, 6, false)
+        }
+    }
+    d
+}
+
+/// One 42 m length of pit building: seven garages, a glazed gallery, a terrace, and a long white roof.
+fn World.pit_module(mut w: World, k: u32, n: u32) {
+    let hx: f32 = 21.0
+    let gh: f32 = 4.4
+    w.mesh.tex(L_CONCRETE, 6, 0xffd4d0cc)
+    w.mesh.aabb(v3(-hx, -3.0, -14.0), v3(hx, 0.02, 0.0), 51)
+    for b in 0u32..7 {
+        let x = -hx + b.to_f32() * 6.0
+        let team = (k * 7 + b) * 10 / (n * 7)
+        w.mesh.set(mat4b(M_BAY, if team > 9 { 9 } else { team }, (k * 7 + b) & 255, 0), 0xffffffff)
+        w.mesh.quad_uv(v3(x, 0.0, -0.02), v3(x + 6.0, 0.0, -0.02), v3(x + 6.0, gh, -0.02), v3(x, gh, -0.02), 0.0, 0.0, 6.0, gh)
+        w.mesh.set(mat4b(M_PAINT, 0, 0, 0), BONE_W)
+        w.mesh.aabb(v3(x - 0.24, 0.0, -0.1), v3(x + 0.24, gh, 0.34), ALL)
+    }
+    // First floor slab, glass, terrace, second floor glass, roof.
+    w.mesh.set(mat4b(M_PAINT, 0, 0, 0), BONE_W)
+    w.mesh.aabb(v3(-hx, gh, -14.0), v3(hx, gh + 0.55, 1.6), ALL)
+    w.mesh.set(mat4b(M_PAINT, 0, 0, 0), blood_red())
+    w.mesh.aabb(v3(-hx, gh + 0.16, 1.6), v3(hx, gh + 0.36, 1.66), ALL)
+    w.mesh.set(mat4b(M_FACADE, 0, 40 + k, 0), rgba(0.36, 0.42, 0.46, 1.0))
+    w.mesh.quad_uv(v3(-hx, gh + 0.55, -0.4), v3(hx, gh + 0.55, -0.4), v3(hx, gh + 4.2, -0.4), v3(-hx, gh + 4.2, -0.4), 0.0, 0.0, 26.0, 1.0)
+    w.mesh.set(mat4b(M_PAINT, 0, 0, 0), BONE_W)
+    w.mesh.aabb(v3(-hx, gh + 4.2, -14.0), v3(hx, gh + 4.6, 0.7), ALL)
+    // Guests on the terrace behind a glass rail.
+    for q in 0u32..2 {
+        w.mesh.set(mat4b(M_CROWD, 90 + k, 60 + q, 1), 0xffffffff)
+        let z = -0.6 - q.to_f32() * 0.9
+        w.mesh.quad_uv(v3(-hx + 0.5, gh + 4.6, z), v3(hx - 0.5, gh + 4.6, z), v3(hx - 0.5, gh + 6.35, z), v3(-hx + 0.5, gh + 6.35, z), 0.0, 0.0, 41.0, 1.75)
+    }
+    w.mesh.set(mat4b(M_PAINT, 0, 0, 0), BONE_W)
+    w.mesh.aabb(v3(-hx, gh + 5.62, 0.52), v3(hx, gh + 5.68, 0.58), ALL)
+    for q in 0..15 { w.mesh.aabb(v3(-hx + q.to_f32() * 3.0 - 0.02, gh + 4.6, 0.53), v3(-hx + q.to_f32() * 3.0 + 0.02, gh + 5.62, 0.57), ALL) }
+    w.mesh.set(mat4b(M_FACADE, 0, 70 + k, 0), rgba(0.36, 0.42, 0.46, 1.0))
+    w.mesh.quad_uv(v3(-hx, gh + 4.6, -4.0), v3(hx, gh + 4.6, -4.0), v3(hx, gh + 8.2, -4.0), v3(-hx, gh + 8.2, -4.0), 0.0, 3.0, 26.0, 4.0)
+    // Roof blade.
+    w.mesh.set(mat4b(M_PAINT, 0, 0, 0), BONE_W)
+    let a = v3(-hx, gh + 8.2, -14.6)
+    let e = v3(-hx, gh + 9.6, 3.2)
+    let lx = v3(hx * 2.0, 0.0, 0.0)
+    let t = v3(0.0, 0.34, 0.0)
+    w.mesh.quad(a, a.add(lx), e.add(lx), e)
+    w.mesh.quad(e.add(t), e.add(lx).add(t), a.add(lx).add(t), a.add(t))
+    w.mesh.quad(e, e.add(lx), e.add(lx).add(t), e.add(t))
+    for q in 0..4 {
+        let x = -hx + 3.0 + q.to_f32() * 12.0
+        w.mesh.tube(v3(x, gh + 4.6, 0.2), v3(x, gh + 9.35, 0.9), 0.12, 0.09, 10, false)
+        w.mesh.set(mat4b(M_GLOW, 70, 1, 0), rgba(1.0, 0.93, 0.82, 1.0))
+        w.mesh.aabb(v3(x + 2.0, gh + 9.0, -1.4), v3(x + 8.0, gh + 9.05, -1.1), 8)
+        w.mesh.set(mat4b(M_PAINT, 0, 0, 0), BONE_W)
+    }
+    // Rear and ends.
+    w.mesh.tex(L_METAL, 5, 0xffccc8c4)
+    w.mesh.quad(v3(hx, 0.0, -14.0), v3(-hx, 0.0, -14.0), v3(-hx, gh + 8.2, -14.0), v3(hx, gh + 8.2, -14.0))
+    if k == 0 || k + 1 == n {
+        let x = if k == 0 { -hx } else { hx }
+        let p = [v3(x, 0.0, 0.0), v3(x, 0.0, -14.0), v3(x, gh + 8.3, -14.0), v3(x, gh + 8.8, 0.0)]
+        w.mesh.quad(p[0], p[1], p[2], p[3])
+        w.mesh.quad(p[3], p[2], p[1], p[0])
+    }
+}
+
+fn World.pits(mut w: World, t: Track) {
+    let sg: f32 = if t.pit == 0 { 1.0 } else { -1.0 }
+    let n: u32 = 8
+    let len = t.p.len()
+    for k in 0..n {
+        w.open()
+        let s = -PIT_IN + 6.0 + (k.to_f32() + 0.5) * 42.0
+        let i = ((s + t.len) / t.ds).to_u64() % len
+        let p = t.beside(i, sg * (t.half[i] + PIT_FRONT + 0.2))
+        let f = t.n[i].scale(-sg)
+        let from = w.mesh.v.len()
+        // Local +x runs against the lap on one side and with it on the other.
+        w.pit_module(if t.pit == 0 { k } else { n - 1 - k }, n)
+        w.mesh.turn(from, p, atan2f(f.x, f.z))
+        w.taken.push((p.x - f.x * 7.0, p.z - f.z * 7.0, 25.0))
+        w.solid(p.mad(f, -7.0), atan2f(f.x, f.z), 42.0, 14.0, p.y + 13.0)
+        w.close(true)
+        if venue(t.id).hour > 19.0 { for q in 0..5 { w.light(p.mad(f, 2.0).mad(t.d[i], -18.0 + q.to_f32() * 9.0).add(v3(0.0, 4.6, 0.0)), v3(1.0, 0.94, 0.86).scale(46.0), 20.0) } }
+    }
+    // The wall between the lane and the race, with the teams' stands on it.
+    w.open()
+    let a = ((t.len - PIT_IN + 12.0) / t.ds).to_u64()
+    let b = a + ((PIT_IN + PIT_OUT - 24.0) / t.ds).to_u64()
+    let x = PIT_WALL
+    w.follow(t, a, b, t.pit, x, [(0.0, -0.4), (0.0, 1.12), (0.55, 1.12), (0.55, -0.4)], mat4b(M_WALL, 1, 1, 0), 0xffffffff)
+    w.follow(t, a, b, t.pit, x, [(0.06, 1.12), (0.06, 2.6)], mat4b(M_FENCE, 1, 0, 0), 0xffffffff)
+    w.close(true)
+    for q in 0u32..10 {
+        let i = (a + 8 + (q.to_u64() * (b - a - 16)) / 10) % len
+        let p = t.beside(i, sg * (t.half[i] + PIT_WALL + 1.35))
+        w.prop(P_STAND, p, atan2f(t.n[i].x * sg, t.n[i].z * sg), 1.0, q.to_f32())
+    }
+}
+
+/// `along`, but measured from the white line instead of the barrier.
+fn World.follow(mut w: World, t: Track, a: u64, b: u64, s: u64, off: f32, prof: [(f32, f32)], mat: u32, tint: u32) {
+    let n = t.p.len()
+    let sg: f32 = if s == 0 { 1.0 } else { -1.0 }
+    w.mesh.set(mat, tint)
+    for c in 1..prof.len() {
+        let p0 = prof[c - 1]
+        let p1 = prof[c]
+        let seg = (sq(p1.0 - p0.0) + sq(p1.1 - p0.1)).sqrt()
+        let base = w.mesh.count()
+        for i in a..b + 1 {
+            let k = i % n
+            let o = t.beside(k, sg * (t.half[k] + off))
+            let out = t.n[k].scale(sg)
+            let nn = out.scale(-(p1.1 - p0.1)).add(v3(0.0, p1.0 - p0.0, 0.0)).scale(1.0 / fmax(seg, 0.0001))
+            let along = i.to_f32() * t.ds * -sg
+            let _ = w.mesh.vert(o.mad(out, p0.0).add(v3(0.0, p0.1, 0.0)), nn, along, p0.1)
+            let _ = w.mesh.vert(o.mad(out, p1.0).add(v3(0.0, p1.1, 0.0)), nn, along, p1.1)
+        }
+        for i in 0u32..(b - a).to_u32() {
+            let q = base + i * 2
+            if s == 0 {
+                w.mesh.tri(q, q + 2, q + 3)
+                w.mesh.tri(q, q + 3, q + 1)
+            } else {
+                w.mesh.tri(q, q + 3, q + 2)
+                w.mesh.tri(q, q + 1, q + 3)
+            }
+        }
+    }
+}
+
+/// Puts a stand beside the track if there is room for it, and fences the track in front of it.
+fn World.seat(mut w: World, t: Track, i: u64, s: u64, wide: f32, rows: u32, roofed: bool) -> bool {
+    let n = t.p.len()
+    let sg: f32 = if s == 0 { 1.0 } else { -1.0 }
+    let k = i % n
+    let m = (wide * 0.5 / t.ds).to_u64()
+    // Stand clear of the barrier over the whole width, even if the track bends toward it.
+    let f = t.n[k].scale(-sg)
+    let need: f32 = 0.0
+    for q in 0..m * 2 + 1 {
+        let c = (k + n + q - m) % n
+        let b = t.beside(c, sg * t.wall[s][c])
+        need = fmax(need, b.sub(t.p[k]).dot(f.scale(-1.0)))
+    }
+    if need > t.wall[s][k] + 14.0 { return false }
+    let deep = rows.to_f32() * 0.84 + 1.2
+    let o = t.p[k].mad(f, -(need + 3.6))
+    let mid = o.mad(f, -deep * 0.5)
+    // Room for the whole footprint.
+    for e in 0..5 {
+        let q = mid.mad(t.d[k], (e.to_f32() - 2.0) * wide * 0.23)
+        if !w.free(q.x, q.z, deep * 0.5 + 1.0) { return false }
+    }
+    let y = t.beside(k, sg * t.wall[s][k]).y - 0.2
+    w.open()
+    let from = w.mesh.v.len()
+    let _ = w.grandstand(wide, rows, roofed, w.rng.pick(200))
+    w.mesh.turn(from, v3(o.x, y, o.z), atan2f(f.x, f.z))
+    w.close(true)
+    w.solid(v3(mid.x, y, mid.z), atan2f(f.x, f.z), wide, deep, y + rows.to_f32() * 0.44 + 5.0)
+    for e in 0..5 {
+        let q = mid.mad(t.d[k], (e.to_f32() - 2.0) * wide * 0.23)
+        w.taken.push((q.x, q.z, deep * 0.5 + 2.0))
+    }
+    for q in 0..m * 2 + 13 { w.fenced[s][(k + n + q - m - 6) % n] = true }
+    for e in 0..4 {
+        let q = o.mad(t.d[k], (e.to_f32() - 1.5) * wide * 0.32).mad(f, -deep - 2.4)
+        w.prop(P_FLAG, v3(q.x, y - 1.0, q.z), atan2f(f.x, f.z), if roofed { 1.55 } else { 1.0 }, w.rng.f())
+    }
+    if venue(t.id).hour > 19.0 {
+        for e in 0..4 { w.light(o.mad(t.d[k], (e.to_f32() - 1.5) * wide * 0.25).mad(f, -deep * 0.4).add(v3(0.0, y + rows.to_f32() * 0.44 + 3.0, 0.0)), v3(1.0, 0.92, 0.80).scale(60.0), 24.0) }
+    }
+    true
+}
+
+fn World.grandstands(mut w: World, t: Track, ven: Venue) {
+    let n = t.p.len()
+    // The main stand runs the length of the pits, across the road from them.
+    let s = 1 - t.pit
+    for k in 0..5 {
+        let m = -150.0 + k.to_f32() * 66.0
+        let i = ((m + t.len) / t.ds).to_u64() % n
+        let _ = w.seat(t, i, s, 62.0, if ven.street { 16 } else { 26 }, true)
+    }
+    // Then wherever something will happen: outside the slow corners, along the braking zones.
+    for q in 0..t.apex.len() {
+        let i = t.apex[q]
+        let sharp = absf(t.k[i])
+        let out: u64 = if t.k[i] > 0.0 { 1 } else { 0 }
+        if sharp > 1.0 / 130.0 {
+            let rows: u32 = if ven.street { 9 + w.rng.pick(5) } else { 14 + w.rng.pick(9) }
+            let _ = w.seat(t, i + n - (62.0 / t.ds).to_u64(), out, 44.0, rows, w.rng.chance(0.6))
+            let _ = w.seat(t, i + (14.0 / t.ds).to_u64(), out, 36.0, rows, w.rng.chance(0.5))
+            if w.rng.chance(0.6) { let _ = w.seat(t, i + (70.0 / t.ds).to_u64(), if w.rng.chance(0.5) { 0 } else { 1 }, 40.0, 11, false) }
+        }
+    }
+}
+
+/// The five red lights, hung over the line.
+fn World.gantry(mut w: World, t: Track) {
+    w.open()
+    let i = (9.0 / t.ds).to_u64()
+    let half = t.half[i]
+    let sg: f32 = if t.pit == 0 { 1.0 } else { -1.0 }
+    let from = w.mesh.v.len()
+    // Local +z faces back down the grid; +x is then the driver's right... seen from the grid, the left is -x.
+    let xa = half + PIT_WALL + 0.3
+    let xb = half + 1.9
+    let (l, r) = if sg < 0.0 { (-xb, xa) } else { (-xa, xb) }
+    w.mesh.tex(L_METAL, 8, 0xff3a3634)
+    for e in 0..2 {
+        let x = if e == 0 { l } else { r }
+        w.mesh.aabb(v3(x - 0.32, -1.0, -0.6), v3(x + 0.32, 7.6, 0.6), NO_BASE)
+    }
+    w.mesh.aabb(v3(l - 0.32, 6.2, -0.6), v3(r + 0.32, 7.6, 0.6), ALL)
+    let mid = (l + r) * 0.5
+    let wide = r - l - 0.5
+    w.board(v3(l + 0.25, 6.28, 0.62), X1, Y1, wide, 1.24, 10, 3)
+    w.board(v3(r - 0.25, 6.28, -0.62), v3(-1.0, 0.0, 0.0), Y1, wide, 1.24, 10, 3)
+    // Five pods, each with its pair of reds.
+    for k in 0u32..5 {
+        let x = mid + (k.to_f32() - 2.0) * 1.15
+        w.mesh.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.05, 0.05, 0.055, 1.0))
+        w.mesh.aabb(v3(x - 0.42, 4.55, 0.10), v3(x + 0.42, 6.2, 0.52), ALL)
+        for e in 0..2 {
+            let y = 4.98 + e.to_f32() * 0.72
+            w.mesh.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.02, 0.02, 0.02, 1.0))
+            w.mesh.tube(v3(x, y, 0.52), v3(x, y, 0.68), 0.30, 0.31, 20, false)
+            w.mesh.set(mat4b(M_GLOW, 235, 2, k), rgba(1.0, 0.03, 0.02, 1.0))
+            w.mesh.tube(v3(x, y, 0.50), v3(x, y, 0.55), 0.26, 0.26, 20, true)
+        }
+    }
+    let b = t.d[i].scale(-1.0)
+    w.mesh.turn(from, t.p[i], atan2f(b.x, b.z))
+    w.close(true)
+}
+
+/// Footbridges carrying names over the road.
+fn World.bridges(mut w: World, t: Track, ven: Venue) {
+    let n = t.p.len()
+    let put: u32 = 0
+    let last: f32 = 0.0
+    let i = (420.0 / t.ds).to_u64()
+    while i < n - (300.0 / t.ds).to_u64() {
+        let s = i.to_f32() * t.ds
+        let straight = true
+        for q in 0..13u64 { if absf(t.k[(i + n + q * 3 - 18) % n]) > 1.0 / 500.0 { straight = false } }
+        if straight && s - last > (if ven.street { 620.0 } else { 900.0 }) && put < 5 {
+            last = s
+            put += 1
+            w.open()
+            let from = w.mesh.v.len()
+            let l = -(t.wall[1][i] + 2.6)
+            let r = t.wall[0][i] + 2.6
+            // Facing back down the road, local +x is the driver's left... keep both faces lettered.
+            w.mesh.set(mat4b(M_PAINT, 0, 0, 0), if put % 2 == 0 { BONE_W } else { blood_red() })
+            let y0: f32 = 6.4
+            for e in 0..2 {
+                let x = if e == 0 { l } else { r }
+                w.mesh.aabb(v3(x - 1.3, -3.0, -1.7), v3(x + 1.3, y0 + 3.0, 1.7), NO_BASE)
+            }
+            w.mesh.aabb(v3(l - 1.3, y0, -1.7), v3(r + 1.3, y0 + 0.4, 1.7), ALL)
+            w.mesh.aabb(v3(l - 1.3, y0 + 2.7, -1.9), v3(r + 1.3, y0 + 3.0, 1.9), ALL)
+            let brand = w.rng.pick(10)
+            let count = ((r - l) / 11.0).to_u32() + 1
+            let each = (r - l + 1.0) / count.to_f32()
+            for q in 0..count {
+                let x = l - 0.5 + q.to_f32() * each
+                w.board(v3(x + 0.05, y0 + 0.4, 1.74), X1, Y1, each - 0.1, 2.3, brand, 1 + put % 2)
+                w.board(v3(x + each - 0.05, y0 + 0.4, -1.74), v3(-1.0, 0.0, 0.0), Y1, each - 0.1, 2.3, (brand + 3) % 10, 1 + put % 2)
+            }
+            let b = t.d[i].scale(-1.0)
+            w.mesh.turn(from, t.p[i], atan2f(b.x, b.z))
+            w.close(true)
+            for s2 in 0..2u64 {
+                let p = t.beside(i, (t.wall[s2][i] + 2.6) * (if s2 == 0 { 1.0f32 } else { -1.0f32 }))
+                w.taken.push((p.x, p.z, 4.0))
+            }
+        }
+        i += 4
+    }
+}
+
+/// Distance boards, marshals' posts, cameras, lamps and flags.
+fn World.trackside(mut w: World, t: Track, ven: Venue) {
+    let n = t.p.len()
+    // Boards count down to every hard stop.
+    for q in 0..t.apex.len() {
+        let i = t.apex[q]
+        let far = (i + n - (170.0 / t.ds).to_u64()) % n
+        if t.v[far] - t.v[i] > 28.0 {
+            let start = i
+            for b in 0..70u64 { if t.v[(i + n - b) % n] > t.v[(i + n - b - 1) % n] - 0.02 && b > 6 { break } else { start = (i + n - b) % n } }
+            let out: u64 = if t.k[i] > 0.0 { 1 } else { 0 }
+            for b in 0..3 {
+                let k = (start + n - ((50.0 + b.to_f32() * 50.0) / t.ds).to_u64() + (90.0 / t.ds).to_u64()) % n
+                let sg: f32 = if out == 0 { 1.0 } else { -1.0 }
+                let p = t.beside(k, sg * (t.wall[out][k] - (if ven.street { -0.35f32 } else { 1.6f32 })))
+                w.prop(P_BOARD, if ven.street { p.add(v3(0.0, 1.0, 0.0)) } else { p }, atan2f(-t.d[k].x, -t.d[k].z), 1.0, b.to_f32())
+            }
+        }
+    }
+    let s: f32 = 60.0
+    let post: u32 = 0
+    while s < t.len - 40.0 {
+        let i = (s / t.ds).to_u64()
+        let side: u64 = if post % 2 == 0 { 0 } else { 1 }
+        let sg: f32 = if side == 0 { 1.0 } else { -1.0 }
+        let p = t.beside(i, sg * (t.wall[side][i] + 2.0))
+        let m = t.along_line(i)
+        if !(side == t.pit && absf(m) < 280.0) && w.gap_at(p.x, p.z) > 0.6 {
+            w.prop(P_MARSHAL, p, atan2f(-t.n[i].x * sg, -t.n[i].z * sg), 1.0, w.rng.f())
+        }
+        post += 1
+        s += 260.0
+    }
+    // Camera positions: high, just behind the barrier, ahead of where the cars will turn.
+    s = 40.0
+    while s < t.len - 60.0 {
+        let i = (s / t.ds).to_u64()
+        let bend: f32 = 0.0
+        for q in 0..50u64 { bend += t.k[(i + q) % n] }
+        let side: u64 = if bend > 0.0 { 1 } else { 0 }
+        let m = t.along_line(i)
+        if side == t.pit && absf(m) < 280.0 { side = 1 - side }
+        let sg: f32 = if side == 0 { 1.0 } else { -1.0 }
+        let up: f32 = if post % 3 == 0 { 2.6 } else if post % 3 == 1 { 5.2 } else { 7.5 }
+        w.tv.push(t.beside(i, sg * (t.wall[side][i] + 1.2)).add(v3(0.0, up, 0.0)))
+        post += 1
+        s += 170.0
+    }
+    if ven.hour > 19.0 {
+        // The whole lap is lit by masts leaning over the fence.
+        s = 0.0
+        let k: u32 = 0
+        while s < t.len - 14.0 {
+            let i = (s / t.ds).to_u64()
+            let side: u64 = if k % 2 == 0 { 0 } else { 1 }
+            let m = t.along_line(i)
+            if side == t.pit && absf(m) < 210.0 { side = 1 - side }
+            let sg: f32 = if side == 0 { 1.0 } else { -1.0 }
+            let p = t.beside(i, sg * (t.wall[side][i] + 1.5))
+            let f = t.n[i].scale(-sg)
+            w.prop(P_FLOOD, p, atan2f(f.x, f.z), 1.0, w.rng.f())
+            w.light(p.mad(f, 4.2).add(v3(0.0, 11.6, 0.0)), v3(1.0, 0.955, 0.89).scale(560.0), 46.0)
+            k += 1
+            s += 27.0
+        }
+    }
+}
+
+fn World.set_tree(mut w: World, kind: u32, x: f32, z: f32, s: f32) {
+    let y = w.ground_at(x, z)
+    let a = w.rng.range(0.0, TAU)
+    let v = w.rng.f()
+    w.prop(kind, v3(x, y - 0.15, z), a, s, v)
+}
+
+/// Fills the land behind the barriers: wood, parkland, airfield or town.
+fn World.settle(mut w: World, t: Track, ven: Venue) {
+    if t.id == B_BASTION || t.id == O_OBSIDIAN { w.town(t, ven) }
+    let size = w.gn.to_f32() * w.gc
+    let step: f32 = match t.id { 3 => 7.6, 1 => 9.5, 4 => 15.0, 0 => 13.0, _ => 17.0 }
+    let m = (size / step).to_u32()
+    let budget: u64 = 9500
+    for j in 0..m {
+        for i in 0..m {
+            let x = w.gx + (i.to_f32() + w.rng.f()) * step
+            let z = w.gz + (j.to_f32() + w.rng.f()) * step
+            let gap = w.gap_at(x, z)
+            if gap > 5.0 && gap < 330.0 && w.props.len() < budget {
+                let clump = fbm(fract(x * 0.0021 + 7.0), fract(z * 0.0021 + 7.0), 5, 3, 300 + t.id)
+                let roll = w.rng.f()
+                let y = w.ground_at(x, z)
+                if t.id == O_OLDWOOD {
+                    let keep = smooth(330.0, 120.0, gap) * smooth(4.0, 16.0, gap) * (0.45 + 0.75 * smooth(0.36, 0.52, clump))
+                    if roll < keep && w.free(x, z, 3.0) { w.set_tree(if w.rng.chance(0.80) { P_PINE } else { P_OAK }, x, z, w.rng.range(0.75, 1.35)) }
+                } else if t.id == L_LIONHEART {
+                    let keep = smooth(0.43, 0.58, clump) * smooth(5.0, 20.0, gap) * 0.8 + 0.03
+                    if roll < keep && w.free(x, z, 4.0) { w.set_tree(if w.rng.chance(0.18) { P_POPLAR } else { P_OAK }, x, z, w.rng.range(0.8, 1.45)) }
+                } else if t.id == D_DOMINION {
+                    let keep = smooth(0.52, 0.66, clump) * smooth(30.0, 80.0, gap) * 0.55
+                    if roll < keep && w.free(x, z, 4.0) { w.set_tree(P_OAK, x, z, w.rng.range(0.7, 1.3)) }
+                    else if roll > 0.985 && gap > 12.0 && gap < 90.0 && w.free(x, z, 8.0) { w.prop(P_TENT, v3(x, y, z), w.rng.range(0.0, TAU), 1.0, w.rng.f()) }
+                } else if t.id == B_BASTION {
+                    if y > 1.5 && roll < 0.36 && w.free(x, z, 3.0) { w.set_tree(if y < 9.0 { P_PALM } else if w.rng.chance(0.35) { P_POPLAR } else if w.rng.chance(0.3) { P_PINE } else { P_OAK }, x, z, w.rng.range(0.6, 1.0)) }
+                } else if y > -0.5 && roll < 0.30 && w.free(x, z, 3.0) {
+                    w.set_tree(if clump > 0.5 { P_PALM } else { P_OAK }, x, z, w.rng.range(0.55, 0.9))
+                }
+            }
+        }
+    }
+    if t.id == B_BASTION || t.id == O_OBSIDIAN { w.harbour(t) }
+    // An airship drifts over every meeting.
+    let c = t.p[t.p.len() / 2].lerp(t.p[0], 0.5)
+    w.prop(P_BLIMP, v3(c.x, 190.0, c.z), 0.7, 1.0, 0.0)
+}
+
+fn World.harbour(mut w: World, t: Track) {
+    let sg: f32 = if t.id == B_BASTION { 1.0 } else { -1.0 }
+    let level: f32 = if t.id == B_BASTION { 0.0 } else { -1.1 }
+    // Hulls moored stern-to along the quay, then others riding at anchor.
+    for j in 0..w.gn {
+        let z = w.gz + j.to_f32() * w.gc
+        let shore: f32 = -99999.0
+        for i in 1..w.gn {
+            let k = if sg > 0.0 { i } else { w.gn - i }
+            let x = w.gx + k.to_f32() * w.gc
+            if w.ground_at(x, z) > level { shore = x }
+        }
+        if shore > -90000.0 && (z * 0.081).to_i32() % 2 == 0 && absf(z - t.p[t.p.len() / 2].z) < 620.0 {
+            let s = w.rng.range(0.55, 1.15)
+            w.prop(if w.rng.chance(0.75) { P_YACHT } else { P_BOAT }, v3(shore + sg * (13.0 + 21.0 * s), level, z), sg * PI * 0.5 + w.rng.range(-0.03, 0.03), s, w.rng.f())
+        }
+        if shore > -90000.0 && w.rng.chance(0.30) {
+            w.prop(if w.rng.chance(0.4) { P_YACHT } else { P_BOAT }, v3(shore + sg * w.rng.range(110.0, 460.0), level, z), w.rng.range(0.0, TAU), w.rng.range(0.7, 1.5), w.rng.f())
+        }
+    }
+}
+
+/// Streets of buildings: a frontage along the barriers, then blocks behind.
+fn World.town(mut w: World, t: Track, ven: Venue) {
+    let n = t.p.len()
+    let night = ven.hour > 19.0
+    for pass in 0..2 {
+        for s in 0..2u64 {
+            let sg: f32 = if s == 0 { 1.0 } else { -1.0 }
+            let i: u64 = 0
+            while i < n {
+                let wide = if night { w.rng.range(20.0, 34.0) } else { w.rng.range(15.0, 27.0) }
+                let deep = if night { w.rng.range(20.0, 30.0) } else { w.rng.range(13.0, 18.0) }
+                let set = t.wall[s][i] + (if pass == 0 { if night { 12.0f32 } else { 5.5f32 } } else { if night { 58.0f32 } else { 42.0f32 } })
+                let f = t.n[i].scale(-sg)
+                let p = t.p[i].mad(f, -(set + deep * 0.5))
+                let r = fmax(wide, deep) * 0.5 + 1.0
+                if w.free(p.x, p.z, r) && w.free(p.x + f.x * 5.0, p.z + f.z * 5.0, r - 5.0) {
+                    let y = fmin(fmin(w.ground_at(p.x + r, p.z), w.ground_at(p.x - r, p.z)), fmin(w.ground_at(p.x, p.z + r), w.ground_at(p.x, p.z - r)))
+                    if y > -2.0 { w.house(v3(p.x, y, p.z), atan2f(f.x, f.z), wide, deep, night, pass == 1) }
+                    i += (wide / t.ds).to_u64() + 1
+                } else {
+                    i += 3
+                }
+            }
+        }
+    }
+    // The rest of the hillside or the financial district.
+    let step: f32 = if night { 52.0 } else { 34.0 }
+    let m = (w.gn.to_f32() * w.gc / step).to_u32()
+    for j in 0..m {
+        for i in 0..m {
+            let x = w.gx + (i.to_f32() + w.rng.range(0.2, 0.8)) * step
+            let z = w.gz + (j.to_f32() + w.rng.range(0.2, 0.8)) * step
+            let gap = w.gap_at(x, z)
+            if gap > 26.0 && gap < (if night { 300.0 } else { 360.0 }) && w.rng.chance(if night { 0.62 } else { 0.55 }) {
+                let wide = if night { w.rng.range(24.0, 38.0) } else { w.rng.range(13.0, 22.0) }
+                let deep = if night { w.rng.range(22.0, 34.0) } else { w.rng.range(12.0, 17.0) }
+                let y = w.ground_at(x, z)
+                if y > (if night { -0.5 } else { 2.0 }) && w.free(x, z, fmax(wide, deep) * 0.55) {
+                    let a = w.ground_at(x + 8.0, z) - w.ground_at(x - 8.0, z)
+                    let b = w.ground_at(x, z + 8.0) - w.ground_at(x, z - 8.0)
+                    let yaw = if night { 0.18f32 } else { atan2f(-a, -b) }
+                    let low = y - (absf(a) + absf(b)) * 0.5
+                    w.house(v3(x, low, z), yaw, wide, deep, night, true)
+                }
+            }
+        }
+    }
+}
+
+fn World.house(mut w: World, p: V3, yaw: f32, wide: f32, deep: f32, night: bool, behind: bool) {
+    w.open()
+    let roll = w.rng.f()
+    let (style, h) = if night {
+        let tall = w.rng.range(40.0, 96.0) + (if behind { w.rng.range(0.0, 95.0) } else { 0.0 })
+        (if roll < 0.44 { S_GLASS } else if roll < 0.64 { S_GRID } else if roll < 0.84 { S_DECO } else { S_RIBBON }, if w.rng.chance(0.22) { w.rng.range(14.0, 26.0) } else { tall })
+    } else {
+        (if roll < 0.46 { S_HOTEL } else if roll < 0.80 { S_DECO } else { S_GRID }, w.rng.range(15.0, 31.0) + (if w.rng.chance(0.14) { 24.0f32 } else { 0.0f32 }))
+    }
+    w.building(p, yaw, wide, deep, h, style, if behind { 0 } else { 1 }, if night { 0.85 } else { 0.4 })
+    w.close(!behind)
+    w.taken.push((p.x, p.z, (wide + deep) * 0.27 + 1.0))
+}

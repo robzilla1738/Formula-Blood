@@ -1,0 +1,464 @@
+/// The car. A sculpted shell runs from the nose over the driver to the tail; wings, floor, halo and
+/// suspension are curved surfaces bolted to it. Ground is y = 0, the axles sit at z = +-1.8.
+namespace formula
+
+pub const AXLE: f32 = 1.8
+pub const WHEEL_R: f32 = 0.36
+pub const WHEEL_FX: f32 = 0.846
+pub const WHEEL_RX: f32 = 0.798
+pub const WHEEL_FW: f32 = 0.153
+pub const WHEEL_RW: f32 = 0.202
+
+// Finishes, read by the shader.
+const K_SHELL: u32 = 0
+const K_PAINT: u32 = 1
+const K_CARBON: u32 = 2
+const K_METAL: u32 = 3
+const K_BLACK: u32 = 4
+const K_HELMET: u32 = 5
+const K_GLASS: u32 = 6
+const K_REAR: u32 = 7
+const K_HALO: u32 = 8
+const K_SUIT: u32 = 9
+const K_DASH: u32 = 10
+const K_PLANE: u32 = 11
+const K_LED: u32 = 12
+
+@derive(Copy)
+pub struct CarMeshes {
+    pub body: [Range; 3], pub flap: [Range; 3], pub tyre: [Range; 3], pub drum: Range, pub hands: Range,
+}
+pub fn CarMeshes.new() -> CarMeshes { CarMeshes { body: [Range {}; 3], flap: [Range {}; 3], tyre: [Range {}; 3], drum: Range {}, hands: Range {} } }
+
+fn Mesh.fit(mut m: Mesh, finish: u32) {
+    m.mat = mat4b(M_CAR, 0, finish, 0)
+    m.tint = 0xffffffff
+}
+
+/// Smooth interpolation through stations ordered from front to back.
+fn along_z(z: f32, k: [(f32, f32)]) -> f32 {
+    let n = k.len()
+    if z >= k[0].0 { return k[0].1 }
+    for i in 1..n {
+        if z >= k[i].0 {
+            let f = (k[i - 1].0 - z) / (k[i - 1].0 - k[i].0)
+            // Cubic with neighbour slopes keeps the lines fair.
+            let a = k[i - 1].1
+            let b = k[i].1
+            let d = k[i - 1].0 - k[i].0
+            let sa = if i > 1 { (b - k[i - 2].1) / (k[i - 2].0 - k[i].0) * d } else { b - a }
+            let sb = if i + 1 < n { (k[i + 1].1 - a) / (k[i - 1].0 - k[i + 1].0) * d } else { b - a }
+            let f2 = f * f
+            let f3 = f2 * f
+            return a * (2.0 * f3 - 3.0 * f2 + 1.0) + sa * (f3 - 2.0 * f2 + f) + b * (3.0 * f2 - 2.0 * f3) + sb * (f3 - f2)
+        }
+    }
+    k[n - 1].1
+}
+const TUB_TOP: [(f32, f32); 11] = [(2.80, 0.268), (2.50, 0.352), (2.10, 0.452), (1.80, 0.520), (1.30, 0.596), (0.85, 0.640), (0.40, 0.650), (-0.20, 0.655), (-0.80, 0.600), (-1.60, 0.490), (-2.30, 0.430)]
+const TUB_BOT: [(f32, f32); 11] = [(2.80, 0.172), (2.50, 0.192), (2.10, 0.232), (1.80, 0.262), (1.30, 0.262), (0.85, 0.190), (0.40, 0.120), (-0.20, 0.090), (-0.80, 0.090), (-1.60, 0.130), (-2.30, 0.240)]
+const TUB_W: [(f32, f32); 11] = [(2.80, 0.075), (2.50, 0.112), (2.10, 0.143), (1.80, 0.163), (1.30, 0.205), (0.85, 0.262), (0.40, 0.335), (-0.20, 0.355), (-0.80, 0.290), (-1.60, 0.185), (-2.30, 0.090)]
+const COWL_TOP: [(f32, f32); 7] = [(-0.30, 0.925), (-0.55, 0.942), (-0.95, 0.880), (-1.40, 0.755), (-1.80, 0.650), (-2.20, 0.565), (-2.45, 0.520)]
+const COWL_W: [(f32, f32); 7] = [(-0.30, 0.122), (-0.55, 0.130), (-0.95, 0.128), (-1.40, 0.112), (-1.80, 0.090), (-2.20, 0.066), (-2.45, 0.050)]
+const POD_X: [(f32, f32); 7] = [(0.62, 0.690), (0.40, 0.735), (0.05, 0.752), (-0.45, 0.725), (-1.00, 0.590), (-1.50, 0.395), (-2.05, 0.215)]
+const POD_TOP: [(f32, f32); 7] = [(0.62, 0.592), (0.40, 0.618), (0.05, 0.618), (-0.45, 0.560), (-1.00, 0.430), (-1.50, 0.330), (-2.05, 0.280)]
+const POD_LOW: [(f32, f32); 7] = [(0.62, 0.345), (0.40, 0.300), (0.05, 0.225), (-0.45, 0.150), (-1.00, 0.110), (-1.50, 0.105), (-2.05, 0.120)]
+
+fn slab2(x: f32, y: f32, hx: f32, hy: f32, r: f32) -> f32 {
+    let a = absf(x) - hx + r
+    let b = absf(y) - hy + r
+    (sq(fmax(a, 0.0)) + sq(fmax(b, 0.0))).sqrt() + fmin(fmax(a, b), 0.0) - r
+}
+
+fn cockpit(p: V3) -> f32 {
+    // A teardrop, open above, wider at the elbows than at the knees.
+    let z = p.z - 0.27
+    let w = 0.238 - 0.085 * smooth(0.05, 0.52, z) - 0.03 * smooth(-0.25, -0.50, z)
+    let e = slab2(p.x, z, w, 0.485, 0.16)
+    smax(e, 0.30 - p.y, 0.05)
+}
+
+fn shell(q: V3) -> f32 {
+    let p = v3(absf(q.x), q.y, q.z)
+    let top = along_z(p.z, TUB_TOP)
+    let bot = along_z(p.z, TUB_BOT)
+    let w = along_z(p.z, TUB_W)
+    let hh = (top - bot) * 0.5
+    // The upper edges are softer than the lower ones and lean inward.
+    let lean = 0.10 * sat((p.y - bot) / (hh * 2.0))
+    let d = slab2(p.x + lean * w, p.y - bot - hh, w, hh, fmin(w, hh) * 0.52)
+    d = smax(d, p.z - 2.80, 0.075)
+    d = smax(d, -2.34 - p.z, 0.05)
+    // Engine cover: a tall spine that thins as it falls away.
+    let ct = along_z(p.z, COWL_TOP)
+    let cw = along_z(p.z, COWL_W)
+    let flare = 0.17 * sq(sat((ct - 0.10 - p.y) / 0.42))
+    let c = slab2(p.x, p.y - 0.30, cw + flare, ct - 0.30, fmin(cw * 0.92, 0.12))
+    c = smax(c, p.z + 0.235 + (0.95 - p.y) * 0.22, 0.05)
+    c = smax(c, -2.40 - p.z, 0.04)
+    d = smin(d, c, 0.09)
+    // Side pods, undercut at the front and sloping away to the floor.
+    let px = along_z(p.z, POD_X)
+    let pt = along_z(p.z, POD_TOP) - 0.050 * sq(sat((p.x - 0.45) / 0.30))
+    let pl = along_z(p.z, POD_LOW) + 0.15 * smooth(0.46, 0.74, p.x) * smooth(-0.9, 0.3, p.z)
+    let ph = fmax((pt - pl) * 0.5, 0.02)
+    let s = slab2(p.x - px * 0.5, p.y - pl - ph, px * 0.5, ph, fmin(0.085, ph * 0.92))
+    s = smax(s, p.z - 0.665 + (0.60 - p.y) * 0.30, 0.045)
+    s = smax(s, -2.05 - p.z, 0.05)
+    // A shallow gulley runs down the top of the pod.
+    s = s + 0.030 * expf(-sq((p.x - px * 0.66) / 0.085)) * smooth(0.10, -0.35, p.z) * smooth(-1.7, -0.9, p.z) * smooth(pt - 0.10, pt - 0.02, p.y)
+    let inlet = smax(slab2(p.x - 0.525, p.y - 0.488, 0.150, 0.066, 0.045), 0.40 - p.z, 0.02)
+    s = smax(s, -inlet, 0.012)
+    d = smin(d, s, 0.055)
+    // Airbox mouth.
+    let mouth = smax(ellip(v3(p.x, p.y, 0.0), v3(0.0, 0.868, 0.0), v3(0.086, 0.052, 1.0)), -0.52 - p.z, 0.02)
+    d = smax(d, -mouth, 0.010)
+    // Driver's opening with a padded rim behind the head.
+    d = smax(d, -cockpit(p), 0.022)
+    let collar = limb(p, v3(0.215, 0.690, -0.16), v3(0.222, 0.676, 0.34), 0.046, 0.030)
+    d = smin(d, collar, 0.035)
+    let rest = smax(slab2(p.x, p.y - 0.70, 0.215, 0.105, 0.07), absf(p.z + 0.215) - 0.055, 0.04)
+    d = smin(d, rest, 0.04)
+    // Crash structure.
+    let tail = smax(slab2(p.x, p.y - 0.345, 0.052, 0.062, 0.03), absf(p.z + 2.35) - 0.17, 0.03)
+    smin(d, tail, 0.04)
+}
+
+fn shell_tint(p: V3, n: V3) -> u32 {
+    let ao = sat(shell(p.mad(n, 0.12)) / 0.10)
+    let in_ = cockpit(v3(absf(p.x), p.y, p.z))
+    // Green says what the skin is: 0 paint, 0.5 upholstery, 1 dark duct.
+    let g: f32 = 0.0
+    let x = absf(p.x)
+    if in_ < 0.010 && p.y < 0.72 { g = 0.5 }
+    if x < 0.10 && p.y > 0.80 && p.z > -0.54 && n.z > -0.2 && ellip(v3(x, p.y, 0.0), v3(0.0, 0.868, 0.0), v3(0.086, 0.052, 1.0)) < 0.004 && p.z < -0.262 { g = 1.0 }
+    if slab2(x - 0.525, p.y - 0.488, 0.150, 0.066, 0.045) < 0.004 && p.z > 0.34 && p.z < 0.61 { g = 1.0 }
+    if x < 0.22 && p.y > 0.64 && p.z < -0.14 && p.z > -0.29 && n.z > 0.3 { g = 0.5 }
+    rgba(ao, g, 0.0, 1.0)
+}
+
+// ── wings ─────────────────────────────────────────────────────────────
+
+/// A section around its own chord: v runs once round, `c` 0 at the leading edge.
+fn foil(v: f32, chord: f32, tilt: f32, thick: f32, camber: f32) -> (f32, f32) {
+    let a = v * TAU
+    let c = (1.0 - cosf(a)) * 0.5
+    let t = thick * chord * sinf(a) * (1.0 - 0.6 * c) * (0.35 + 0.65 * c.sqrt())
+    let y = t - camber * chord * sinf(c * PI)
+    let x = c * chord
+    (x * cosf(tilt) - y * sinf(tilt), x * sinf(tilt) + y * cosf(tilt))
+}
+
+/// One of the four planes of the front wing at span `s` in -1..1.
+fn front_plane(e: u32, s: f32, v: f32) -> V3 {
+    let a = absf(s)
+    let k = e.to_f32()
+    let load = smooth(0.0, 0.55, a) * (1.0 - 0.30 * smooth(0.70, 1.0, a))
+    let z = 2.905 - 0.20 * a.sqrt() * a - (match e { 0 => 0.0f32, 1 => 0.215, 2 => 0.360, _ => 0.480 }) * mix(0.90, 1.0, a)
+    let y = (if e == 0 { 0.125f32 } else { 0.150f32 }) - 0.045 * smooth(0.0, 0.35, a) + 0.030 * smooth(0.72, 1.0, a) + (match e { 0 => 0.0f32, 1 => 0.032, 2 => 0.094, _ => 0.178 }) * mix(0.42, 1.0, load)
+    let chord = (match e { 0 => 0.255f32, 1 => 0.185, 2 => 0.160, _ => 0.145 }) * (1.0 - 0.16 * smooth(0.6, 1.0, a))
+    let tilt = (match e { 0 => 0.07f32, 1 => 0.30, 2 => 0.52, _ => 0.74 }) * mix(0.55, 1.0, load)
+    let (x, h) = foil(v, chord, tilt, if e == 0 { 0.10 } else { 0.075 }, 0.09)
+    v3(s * 0.955, y + h, z - x)
+}
+
+fn front_wing(mut m: Mesh, n: u32, r: u32) {
+    for e in 0u32..4 {
+        m.fit(if e == 0 { K_CARBON } else { K_PLANE })
+        m.patch(n * 2, r, true, |u, v| front_plane(e, u * 2.0 - 1.0, v))
+    }
+    // End plates sweep outward as they run back.
+    for q in 0..2 {
+        let sx: f32 = if q == 0 { 1.0 } else { -1.0 }
+        m.fit(K_PLANE)
+        for f in 0..2 {
+            let off: f32 = if f == 0 { 0.007 } else { -0.007 }
+            m.patch(8, 6, (f == 0) == (q == 0), |u, v| {
+                let z = mix(2.735, 2.105, u)
+                let top = mix(0.135, 0.330, smooth(0.0, 0.55, u))
+                let y = mix(0.045, top, v)
+                v3(sx * (0.952 + 0.042 * u * u - 0.050 * v * v * (1.0 - 0.4 * u) + 0.050 * sq(1.0 - v) * u + off), y, z)
+            })
+        }
+        m.fit(K_CARBON)
+        m.sweep([v3(sx * 0.960, 0.050, 2.72), v3(sx * 0.985, 0.040, 2.42), v3(sx * 1.0, 0.045, 2.12)], 0.030, 0.007, v3(0.0, 1.0, 0.0), 8, 4, false)
+    }
+    // Nose pylons join the first two planes.
+    m.fit(K_CARBON)
+    for q in 0..2 {
+        let sx: f32 = if q == 0 { 1.0 } else { -1.0 }
+        m.sweep([v3(sx * 0.060, 0.235, 2.60), v3(sx * 0.068, 0.150, 2.62)], 0.10, 0.008, v3(1.0, 0.0, 0.0), 8, 2, false)
+    }
+}
+
+const FLAP_AT: V3 = V3 { x: 0.0, y: 0.905, z: -2.505 }
+
+/// The rear wing's planes roll over into its end plates.
+fn rear_plane(e: u32, s: f32, v: f32) -> V3 {
+    let a = absf(s)
+    let roll = smooth(0.80, 1.0, a)
+    let half: f32 = 0.545
+    let x = signf(s) * (half * (a - 0.05 * roll * a))
+    if e == 0 {
+        let (q, h) = foil(v, 0.262 * (1.0 - 0.25 * roll), 0.20 + 0.10 * (1.0 - a), 0.11, 0.13)
+        return v3(x, 0.735 - 0.055 * (1.0 - a * a) - 0.17 * roll * roll + h, -2.085 - q)
+    }
+    let (q, h) = foil(v, 0.182, 0.60, 0.085, 0.10)
+    v3(signf(s) * a * 0.505, 0.802 + h, -2.355 - q)
+}
+
+fn rear_wing(mut m: Mesh, n: u32, r: u32) {
+    m.fit(K_PLANE)
+    m.patch(n * 2, r, true, |u, v| rear_plane(0, u * 2.0 - 1.0, v))
+    // Beam wing.
+    m.fit(K_CARBON)
+    for e in 0..2 {
+        let k = e.to_f32()
+        m.patch(n, r, true, |u, v| {
+            let (q, h) = foil(v, 0.17, 0.32 + k * 0.28, 0.09, 0.12)
+            let s = u * 2.0 - 1.0
+            v3(s * 0.500, 0.335 + k * 0.070 + 0.03 * s * s + h, -2.115 - k * 0.12 - q)
+        })
+    }
+    for q in 0..2 {
+        let sx: f32 = if q == 0 { 1.0 } else { -1.0 }
+        m.fit(K_PLANE)
+        for f in 0..2 {
+            let off: f32 = if f == 0 { 0.006 } else { -0.006 }
+            m.patch(10, 12, (f == 0) == (q == 0), |u, v| {
+                // Swept leading edge, a waist below the wing, the lower half tucked to the diffuser.
+                let y = mix(0.235, 0.915, v)
+                let zf = -2.045 - 0.115 * sq(1.0 - v) + 0.035 * sinf(v * PI)
+                let zb = -2.505 + 0.040 * sq(1.0 - v)
+                let x = 0.538 - 0.055 * sq(sat((0.55 - v) / 0.55)) - 0.030 * sq(sat((v - 0.80) / 0.20))
+                v3(sx * (x + off), y, mix(zf, zb, u))
+            })
+        }
+    }
+    // One swan neck holds the wing from above.
+    m.fit(K_CARBON)
+    m.sweep([v3(0.0, 0.50, -2.18), v3(0.0, 0.66, -2.06), v3(0.0, 0.775, -2.07), v3(0.0, 0.790, -2.20)], 0.052, 0.009, v3(1.0, 0.0, 0.0), 8, 5, false)
+    m.block(v3(-0.020, 0.770, -2.42), v3(0.020, 0.815, -2.20))
+}
+
+// ── floor ─────────────────────────────────────────────────────────────
+
+const FLOOR_W: [(f32, f32); 9] = [(1.08, 0.230), (0.92, 0.480), (0.72, 0.680), (0.35, 0.775), (-0.60, 0.785), (-1.12, 0.770), (-1.40, 0.600), (-1.85, 0.545), (-2.32, 0.530)]
+fn floor_up(z: f32, x: f32) -> f32 {
+    // Leading edge raised for the tunnels, the tail lifted as a diffuser.
+    0.066 + 0.062 * smooth(0.55, 1.05, z) + 0.225 * sq(smooth(-1.35, -2.32, z)) + 0.018 * smooth(0.82, 1.0, x) * smooth(0.9, 0.0, z)
+}
+fn underbody(mut m: Mesh, n: u32) {
+    m.fit(K_CARBON)
+    m.patch(n, n * 3, false, |u, v| {
+        let z = mix(-2.32, 1.08, v)
+        let s = u * 2.0 - 1.0
+        v3(s * along_z(z, FLOOR_W), floor_up(z, absf(s)), z)
+    })
+    m.patch(n, n * 2, true, |u, v| {
+        let z = mix(-2.32, 1.08, v)
+        let s = u * 2.0 - 1.0
+        v3(s * along_z(z, FLOOR_W), floor_up(z, absf(s)) - 0.018 - 0.016 * smooth(0.6, 0.2, absf(s)), z)
+    })
+    for q in 0..2 {
+        let sx: f32 = if q == 0 { 1.0 } else { -1.0 }
+        m.patch(1, n * 3, q == 0, |u, v| {
+            let z = mix(-2.32, 1.08, v)
+            v3(sx * along_z(z, FLOOR_W), floor_up(z, 1.0) - 0.020 * u, z)
+        })
+        // Turning vanes ahead of the tunnel mouth and strakes under the tail.
+        for k in 0..3 {
+            let x = 0.30 + k.to_f32() * 0.135
+            m.sweep([v3(sx * x, 0.085, 1.06 - k.to_f32() * 0.09), v3(sx * (x + 0.05), 0.10, 0.88 - k.to_f32() * 0.09), v3(sx * (x + 0.14), 0.10, 0.70 - k.to_f32() * 0.08)], 0.007, 0.050, v3(0.0, 1.0, 0.0), 6, 3, false)
+        }
+        for k in 0..3 {
+            let x = 0.12 + k.to_f32() * 0.17
+            m.sweep([v3(sx * x, 0.08, -1.62), v3(sx * (x + 0.015), 0.17, -2.30)], 0.005, 0.10, v3(0.0, 1.0, 0.0), 6, 2, false)
+        }
+        // Edge wing.
+        m.sweep([v3(sx * 0.80, 0.115, 0.35), v3(sx * 0.812, 0.118, -0.35), v3(sx * 0.800, 0.118, -1.02)], 0.022, 0.005, v3(0.0, 1.0, 0.0), 6, 4, false)
+    }
+}
+
+// ── driver's end ──────────────────────────────────────────────────────
+
+/// A smooth pebble.
+fn pebble(mut m: Mesh, c: V3, r: V3, nu: u32, nv: u32, e: f32) {
+    m.patch(nu, nv, true, |u, v| {
+        let a = u * TAU
+        let b = v * PI
+        let s = sinf(b)
+        let px = cosf(a) * s
+        let pz = sinf(a) * s
+        let py = cosf(b)
+        v3(c.x + r.x * signf(px) * std.f32.pow(absf(px), e), c.y + r.y * signf(py) * std.f32.pow(absf(py), e), c.z + r.z * signf(pz) * std.f32.pow(absf(pz), e))
+    })
+}
+
+fn driver(mut m: Mesh, n: u32) {
+    m.fit(K_HELMET)
+    m.patch(n * 2, n, true, |u, v| {
+        let a = u * TAU
+        let b = v * PI
+        let s = sinf(b)
+        // Longer than wide, chin forward and low.
+        let z = sinf(a) * s
+        let y = cosf(b)
+        v3(cosf(a) * s * 0.122, 0.785 + y * 0.132 - 0.020 * fmax(z, 0.0) * fmax(-y, 0.0), 0.020 + z * (0.150 + 0.012 * fmax(-y, 0.0)))
+    })
+    m.fit(K_SUIT)
+    pebble(mut m, v3(0.0, 0.52, 0.03), v3(0.20, 0.17, 0.17), n * 2, n, 0.9)
+    // Arms reach for the wheel.
+    for q in 0..2 {
+        let sx: f32 = if q == 0 { 1.0 } else { -1.0 }
+        m.sweep([v3(sx * 0.175, 0.575, 0.04), v3(sx * 0.205, 0.515, 0.22), v3(sx * 0.155, 0.560, 0.40)], 0.050, 0.050, v3(0.0, 1.0, 0.0), n, 4, false)
+    }
+}
+
+/// The steering wheel, its screen, and two gloves, about the column.
+fn steering(mut m: Mesh) {
+    m.fit(K_CARBON)
+    m.block(v3(-0.075, -0.050, -0.014), v3(0.075, 0.056, 0.014))
+    m.fit(K_DASH)
+    m.block(v3(-0.056, -0.012, -0.0165), v3(0.056, 0.044, -0.013))
+    m.fit(K_LED)
+    m.block(v3(-0.062, 0.058, -0.016), v3(0.062, 0.066, -0.008))
+    m.fit(K_BLACK)
+    for q in 0..2 {
+        let sx: f32 = if q == 0 { 1.0 } else { -1.0 }
+        m.sweep([v3(sx * 0.070, 0.046, 0.0), v3(sx * 0.122, 0.040, -0.002), v3(sx * 0.136, 0.0, -0.004), v3(sx * 0.122, -0.055, -0.002), v3(sx * 0.070, -0.045, 0.0)], 0.017, 0.015, v3(0.0, 0.0, 1.0), 10, 5, false)
+        m.fit(K_SUIT)
+        pebble(mut m, v3(sx * 0.140, -0.002, 0.012), v3(0.034, 0.048, 0.040), 14, 10, 0.85)
+        pebble(mut m, v3(sx * 0.116, 0.032, -0.018), v3(0.032, 0.014, 0.014), 10, 8, 0.9)
+        m.sweep([v3(sx * 0.146, -0.020, 0.03), v3(sx * 0.168, -0.055, -0.05), v3(sx * 0.185, -0.090, -0.14)], 0.034, 0.034, v3(0.0, 1.0, 0.0), 10, 4, false)
+        m.fit(K_BLACK)
+    }
+}
+
+fn halo(mut m: Mesh, seg: u32, per: u32) {
+    m.fit(K_HALO)
+    m.sweep([v3(0.262, 0.690, -0.30), v3(0.288, 0.760, -0.16), v3(0.290, 0.838, 0.06), v3(0.245, 0.876, 0.32), v3(0.130, 0.886, 0.55), v3(0.0, 0.886, 0.628),
+        v3(-0.130, 0.886, 0.55), v3(-0.245, 0.876, 0.32), v3(-0.290, 0.838, 0.06), v3(-0.288, 0.760, -0.16), v3(-0.262, 0.690, -0.30)], 0.024, 0.030, v3(0.0, 1.0, 0.0), seg, per, false)
+    m.sweep([v3(0.0, 0.884, 0.600), v3(0.0, 0.835, 0.700), v3(0.0, 0.740, 0.800), v3(0.0, 0.630, 0.880)], 0.046, 0.015, v3(1.0, 0.0, 0.0), seg, per, false)
+}
+
+fn arms(mut m: Mesh, seg: u32) {
+    m.fit(K_CARBON)
+    for q in 0..2 {
+        let sx: f32 = if q == 0 { 1.0 } else { -1.0 }
+        let rods: [(V3, V3, f32); 12] = [
+            (v3(0.700, 0.505, 1.80), v3(0.150, 0.490, 2.10), 0.030), (v3(0.700, 0.505, 1.78), v3(0.180, 0.525, 1.46), 0.030),
+            (v3(0.700, 0.225, 1.80), v3(0.130, 0.275, 2.12), 0.030), (v3(0.700, 0.225, 1.78), v3(0.190, 0.262, 1.40), 0.030),
+            (v3(0.680, 0.250, 1.80), v3(0.165, 0.500, 1.74), 0.018), (v3(0.700, 0.420, 1.95), v3(0.140, 0.385, 1.99), 0.020),
+            (v3(0.610, 0.505, -1.80), v3(0.130, 0.445, -1.42), 0.030), (v3(0.610, 0.505, -1.82), v3(0.075, 0.420, -2.12), 0.030),
+            (v3(0.610, 0.215, -1.80), v3(0.200, 0.215, -1.30), 0.030), (v3(0.610, 0.215, -1.82), v3(0.080, 0.275, -2.12), 0.030),
+            (v3(0.610, 0.360, -1.80), v3(0.080, 0.340, -1.80), 0.024), (v3(0.600, 0.490, -1.78), v3(0.170, 0.200, -1.62), 0.018),
+        ]
+        for r in rods {
+            let a = v3(r.0.x * sx, r.0.y, r.0.z)
+            let b = v3(r.1.x * sx, r.1.y, r.1.z)
+            m.sweep([a, b], r.2, if r.2 > 0.022 && r.2 < 0.028 { 0.022 } else { 0.0085 }, v3(0.0, 1.0, 0.0), seg, 1, false)
+        }
+        // Uprights and brake ducts fill the gap to the wheel.
+        m.fit(K_BLACK)
+        m.pipe(v3(sx * 0.690, 0.36, 1.80), v3(sx * 0.760, 0.36, 1.80), 0.200, 0.215, seg * 2, false)
+        m.pipe(v3(sx * 0.595, 0.36, -1.80), v3(sx * 0.680, 0.36, -1.80), 0.200, 0.215, seg * 2, false)
+        m.patch(seg * 2, 1, q == 1, |u, v| v3(sx * 0.690, 0.36 + sinf(u * TAU) * 0.2 * v, 1.80 + cosf(u * TAU) * 0.2 * v))
+        m.patch(seg * 2, 1, q == 1, |u, v| v3(sx * 0.595, 0.36 + sinf(u * TAU) * 0.2 * v, -1.80 + cosf(u * TAU) * 0.2 * v))
+        m.fit(K_CARBON)
+        // The little fin that arches over each front wheel.
+        m.sweep([v3(sx * 0.672, 0.44, 2.10), v3(sx * 0.676, 0.690, 1.95), v3(sx * 0.680, 0.752, 1.74), v3(sx * 0.690, 0.735, 1.52)], 0.006, 0.040, v3(1.0, 0.0, 0.0), seg, 5, false)
+    }
+}
+
+fn mirrors(mut m: Mesh, n: u32) {
+    for q in 0..2 {
+        let sx: f32 = if q == 0 { 1.0 } else { -1.0 }
+        let c = v3(sx * 0.545, 0.742, 0.545)
+        m.fit(K_PAINT)
+        m.patch(n * 2, n, true, |u, v| {
+            let a = u * TAU
+            let s = sinf(v * PI * 0.5)
+            let r = std.f32.pow(fmax(s, 0.0), 0.55)
+            v3(c.x + cosf(a) * r * 0.090, c.y + sinf(a) * r * 0.034, c.z + 0.062 * cosf(v * PI * 0.5))
+        })
+        m.fit(K_GLASS)
+        m.patch(n * 2, 1, false, |u, v| v3(c.x + cosf(u * TAU) * 0.084 * v, c.y + sinf(u * TAU) * 0.030 * v, c.z + 0.003))
+        m.fit(K_CARBON)
+        m.sweep([v3(sx * 0.300, 0.655, 0.60), v3(sx * 0.420, 0.690, 0.575), v3(sx * 0.500, 0.728, 0.560)], 0.022, 0.005, v3(0.0, 1.0, 0.0), 6, 3, false)
+        m.sweep([v3(sx * 0.575, 0.712, 0.565), v3(sx * 0.600, 0.610, 0.555)], 0.020, 0.005, v3(1.0, 0.0, 0.0), 6, 2, false)
+    }
+}
+
+fn details(mut m: Mesh, n: u32) {
+    // Roll-hoop camera.
+    m.fit(K_CARBON)
+    m.sweep([v3(0.0, 0.92, -0.42), v3(0.0, 0.985, -0.44)], 0.030, 0.010, v3(1.0, 0.0, 0.0), 8, 1, false)
+    m.fit(K_REAR)
+    pebble(mut m, v3(0.0, 0.998, -0.43), v3(0.072, 0.020, 0.058), n * 2, n, 0.6)
+    m.fit(K_METAL)
+    m.pipe(v3(0.0, 0.520, -2.18), v3(0.0, 0.535, -2.36), 0.062, 0.060, n * 2, false)
+    m.pipe(v3(0.0, 0.520, -2.10), v3(0.0, 0.535, -2.36), 0.055, 0.055, n * 2, true)
+    m.fit(K_REAR)
+    m.block(v3(-0.036, 0.285, -2.535), v3(0.036, 0.405, -2.505))
+    // Shark fin.
+    m.fit(K_PAINT)
+    for f in 0..2 {
+        let off: f32 = if f == 0 { 0.0045 } else { -0.0045 }
+        m.patch(n, 4, f == 0, |u, v| {
+            let z = mix(-0.95, -2.06, u)
+            let low = along_z(z, COWL_TOP) - 0.03
+            let top = mix(0.90, 0.800, smooth(0.0, 0.9, u))
+            v3(off, mix(low, fmax(top, low + 0.01), v), z - 0.03 * v)
+        })
+    }
+    // Pitot and aerials on the nose.
+    m.fit(K_BLACK)
+    m.pipe(v3(0.0, 0.52, 1.60), v3(0.0, 0.640, 1.585), 0.004, 0.003, 5, false)
+    m.pipe(v3(0.0, 0.635, 1.585), v3(0.0, 0.640, 1.66), 0.004, 0.002, 5, false)
+}
+
+/// Tyre and cover about the axle, unit radius and unit half width, outer face toward +x.
+fn wheel(mut m: Mesh, seg: u32) {
+    m.set(mat4b(M_RUBBER, 1, OCT, 0), 0xffffffff)
+    lathe(mut m, [(0.665, -0.84), (0.72, -0.93), (0.80, -0.985), (0.88, -0.985), (0.945, -0.93), (0.982, -0.83), (0.997, -0.66), (1.0, -0.40), (1.0, 0.40), (0.997, 0.66), (0.982, 0.83), (0.945, 0.93), (0.88, 0.985), (0.80, 0.985), (0.72, 0.93), (0.665, 0.84)], seg)
+    m.set(mat4b(M_CHROME, 6, OCT, 0), 0xffffffff)
+    lathe(mut m, [(0.668, 0.80), (0.655, 0.86), (0.630, 0.82), (0.560, 0.70), (0.300, 0.60), (0.150, 0.60)], seg)
+    m.set(mat4b(M_CHROME, 7, OCT, 0), 0xffffffff)
+    lathe(mut m, [(0.150, 0.60), (0.130, 0.72), (0.085, 0.80), (0.0, 0.80)], if seg > 30 { 24 } else { 8 })
+    m.set(mat4b(M_CHROME, 5, OCT, 0), 0xffffffff)
+    lathe(mut m, [(0.0, -0.55), (0.62, -0.60), (0.668, -0.80)], seg)
+}
+
+pub fn build_formula(mut m: Mesh, mobile: bool) -> CarMeshes {
+    let out = CarMeshes.new()
+    for lod in 0..3 {
+        let a = m.mark()
+        let cell: f32 = if lod == 0 { if mobile { 0.024 } else { 0.0165 } } else if lod == 1 { 0.036 } else { 0.080 }
+        m.fit(K_SHELL)
+        surface(mut m, v3(0.0, 0.03, -2.62), v3(0.80, 1.00, 2.90), cell, if lod == 0 { 0.022 } else { 0.0 }, |p| shell(p), |p, n| shell_tint(p, n))
+        let n: u32 = [22u32, 9, 4][lod]
+        let r: u32 = [22u32, 12, 6][lod]
+        front_wing(mut m, n, r)
+        rear_wing(mut m, n, r)
+        underbody(mut m, if lod == 2 { 4 } else { n })
+        halo(mut m, [16u32, 8, 5][lod], [6u32, 3, 1][lod])
+        arms(mut m, [12u32, 6, 4][lod])
+        driver(mut m, [16u32, 8, 5][lod])
+        mirrors(mut m, [10u32, 5, 3][lod])
+        details(mut m, [12u32, 6, 3][lod])
+        let b = m.mark()
+        out.body[lod] = Range { first: a, count: b - a }
+        // The flap pivots at its trailing edge.
+        m.fit(K_PLANE)
+        m.patch(n * 2, r, true, |u, v| rear_plane(1, u * 2.0 - 1.0, v).sub(FLAP_AT))
+        let c = m.mark()
+        out.flap[lod] = Range { first: b, count: c - b }
+        wheel(mut m, [if mobile { 48u32 } else { 72u32 }, 28, 14][lod])
+        out.tyre[lod] = Range { first: c, count: m.mark() - c }
+    }
+    let a = m.mark()
+    steering(mut m)
+    out.hands = Range { first: a, count: m.mark() - a }
+    out
+}

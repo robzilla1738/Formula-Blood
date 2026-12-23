@@ -1,0 +1,372 @@
+/// The physics of a grand prix car: four tyres that can each grip, slide or lock, wings that press
+/// harder with the square of speed, a turbo-hybrid drivetrain, and ground that is never quite flat.
+/// Everything is per kilogram, so forces read directly as accelerations.
+namespace formula
+
+pub const TYRE_MU: f32 = 1.72
+/// Wing load and drag per (m/s)^2.
+pub const DOWNFORCE: f32 = 0.0035
+pub const DRAG: f32 = 0.00104
+/// Watts per kilogram, engine and battery together.
+pub const POWER: f32 = 930.0
+const G: f32 = 9.81
+const BASE: f32 = 3.6
+const TO_F: f32 = 1.98
+const TO_R: f32 = 1.62
+const HALF_T: f32 = 0.80
+const COG: f32 = 0.30
+const YAW_K: f32 = 1.42
+/// Slip angle at which each axle grips best; the rear bites sooner, which is what keeps the car straight.
+const PEAK_F: f32 = 0.100
+const PEAK_R: f32 = 0.084
+pub const GEARS: [f32; 8] = [30.0, 40.0, 50.0, 60.0, 69.0, 78.5, 88.0, 98.5]
+
+pub const C_SOFT: u32 = 0
+pub const C_MEDIUM: u32 = 1
+pub const C_HARD: u32 = 2
+pub const C_INTER: u32 = 3
+pub const C_WET: u32 = 4
+
+@derive(Copy)
+pub struct Pedals { pub steer: f32 = 0.0, pub gas: f32 = 0.0, pub brake: f32 = 0.0, pub boost: bool = false, pub wing: bool = false }
+
+/// What the air is doing around a car: 1 is clean.
+@derive(Copy)
+pub struct Air { pub drag: f32 = 1.0, pub down: f32 = 1.0 }
+
+@derive(Copy)
+pub struct Machine {
+    pub p: V3, pub yaw: f32, pub v: V3, pub w: f32,
+    pub at: u64, pub lat: f32,
+    pub steer: f32, pub gas: f32, pub brake: f32,
+    pub gear: u32, pub rpm: f32, pub shift: f32,
+    /// Per wheel, front left, front right, rear left, rear right.
+    pub roll_a: [f32; 4], pub turn: [f32; 4], pub load: [f32; 4], pub slide: [f32; 4], pub under: [u32; 4], pub sus: [f32; 4],
+    pub ax: f32, pub ay: f32, pub pitch: f32, pub tilt: f32, pub shake: f32,
+    pub compound: u32, pub wear: f32, pub heat: f32, pub cell: f32, pub flap: f32, pub boosting: bool,
+    pub damage: f32, pub hit: f32, pub hit_at: V3, pub scrape: f32,
+    pub drag: f32, pub down: f32, pub up: V3,
+}
+
+pub fn Machine.new() -> Machine {
+    Machine {
+        p: V3 {}, yaw: 0.0, v: V3 {}, w: 0.0, at: 0, lat: 0.0, steer: 0.0, gas: 0.0, brake: 0.0, gear: 0, rpm: 0.3, shift: 0.0,
+        roll_a: [0.0; 4], turn: [0.0; 4], load: [2.4; 4], slide: [0.0; 4], under: [G_ROAD; 4], sus: [0.0; 4],
+        ax: 0.0, ay: 0.0, pitch: 0.0, tilt: 0.0, shake: 0.0, compound: C_MEDIUM, wear: 0.0, heat: 0.75, cell: 1.0, flap: 0.0, boosting: false,
+        damage: 0.0, hit: 0.0, hit_at: V3 {}, scrape: 0.0, drag: 1.0, down: 1.0, up: v3(0.0, 1.0, 0.0),
+    }
+}
+pub fn Machine.fwd(c: Machine) -> V3 { v3(sinf(c.yaw), 0.0, cosf(c.yaw)) }
+pub fn Machine.left(c: Machine) -> V3 { v3(cosf(c.yaw), 0.0, -sinf(c.yaw)) }
+pub fn Machine.speed(c: Machine) -> f32 { c.v.dot(c.fwd()) }
+
+/// Grip of a set of tyres for the state of the road, before wear.
+pub fn rubber(compound: u32, wet: f32) -> f32 {
+    let dry: f32 = match compound { 0 => 1.028, 1 => 1.0, 2 => 0.978, 3 => 0.93, _ => 0.88 }
+    let soaked: f32 = match compound { 0 => 0.50, 1 => 0.49, 2 => 0.47, 3 => 0.775, _ => 0.80 }
+    let k = smooth(0.12, 0.80, wet)
+    mix(dry, soaked, k)
+}
+pub fn Machine.grip(c: Machine, wet: f32) -> f32 {
+    // Cold tyres and worn tyres both give less.
+    let heat = 1.0 - 0.10 * sq(clampf(c.heat - 0.85, -1.0, 1.0) / 0.45)
+    rubber(c.compound, wet) * fmax(heat, 0.86) * (1.0 - 0.10 * c.wear - 0.16 * smooth(0.72, 1.0, c.wear))
+}
+
+/// Side force against slip, as a share of the most the tyre can give.
+fn bite(x: f32) -> f32 {
+    let a = absf(x)
+    let y = if a < 1.0 { a * (1.5 - 0.5 * a * a) } else { 1.0 - 0.20 * smooth(1.0, 4.0, a) }
+    if x < 0.0 { -y } else { y }
+}
+
+/// Advances one car by `h` seconds. `aids` keeps the wheels from locking or spinning.
+pub fn Machine.step(mut c: Machine, t: Track, want: Pedals, h: f32, wet: f32, aids: bool) {
+    let f = c.fwd()
+    let l = c.left()
+    let vf = c.v.dot(f)
+    let vl = c.v.dot(l)
+    let sp = absf(vf)
+    c.at = t.find(c.p, c.at)
+    let gr = t.ground(c.at, c.p)
+    c.lat = gr.lat
+    // Heading relative to the road decides how slope and camber act.
+    let td = t.d[c.at]
+    let tn = t.n[c.at]
+    let cf = f.dot(td)
+    let cl = f.dot(tn)
+    let bank = if absf(gr.lat) < gr.half + 6.0 { gr.bank } else { 0.0 }
+    let rise = gr.grade * cf + bank * cl
+    let lean = -gr.grade * cl + bank * cf
+    let grip = TYRE_MU * c.grip(wet)
+    // Air.
+    let v2 = vf * vf
+    let hurt = 1.0 - c.damage * 0.24
+    let down = DOWNFORCE * v2 * c.down * hurt * (1.0 - c.flap * 0.10)
+    let drag = DRAG * vf * sp * c.drag * (1.0 - c.flap * 0.185) * (1.0 + c.damage * 0.10)
+    let weight = fmax(G + gr.crest * v2 * cf * cf, 0.8)
+    // Load on each corner, with what the last instant's acceleration moved around.
+    let shift_l = c.ax * COG / BASE
+    let shift_s = c.ay * COG / (HALF_T * 2.0)
+    let nf = fmax((weight * 0.45 + down * 0.435 * (1.0 - c.damage * 0.25) - shift_l) * 0.5, 0.05)
+    let nr = fmax((weight * 0.55 + down * 0.565 + shift_l) * 0.5, 0.05)
+    // Turning left (ay > 0) loads the right side.
+    c.load = [fmax(nf - shift_s * 0.52, 0.04), fmax(nf + shift_s * 0.52, 0.04), fmax(nr - shift_s * 0.48, 0.04), fmax(nr + shift_s * 0.48, 0.04)]
+
+    // Hands.
+    c.steer = toward(c.steer, want.steer, h * 2.6)
+    c.gas = toward(c.gas, if c.shift > 0.0 { 0.25 } else { want.gas }, h * 14.0)
+    c.brake = toward(c.brake, want.brake, h * 16.0)
+    c.flap = toward(c.flap, if want.wing && c.brake < 0.05 { 1.0 } else { 0.0 }, h * 7.0)
+    // Battery.
+    c.boosting = want.boost && c.cell > 0.01 && c.gas > 0.6 && sp > 20.0
+    let power = POWER * (0.93 - 0.08 * c.damage)
+    if c.boosting {
+        power += 105.0
+        c.cell = fmax(c.cell - h / 26.0, 0.0)
+    }
+    c.cell = fmin(c.cell + h * (0.006 + c.brake * sat(sp / 40.0) * 0.045), 1.0)
+    let push = c.gas * fmin(power / fmax(sp, 14.0), 21.0)
+    if vf > 98.0 { push = 0.0 }
+    let stop = c.brake * 66.0 * (if vf > 0.3 { 1.0f32 } else { 0.0f32 }) + (1.0 - c.gas) * fmin(1.1 + sp * 0.018, 2.4) * sat(vf * 0.5)
+    let back = if want.brake > 0.5 && vf < 1.2 && c.gas < 0.1 { 3.4f32 } else { 0.0f32 }
+
+    let ff: f32 = 0.0
+    let fl: f32 = 0.0
+    let mz: f32 = 0.0
+    let slow: f32 = 0.0
+    c.shake = 0.0
+    let cs = cosf(c.steer)
+    let ss = sinf(c.steer)
+    for i in 0..4 {
+        let front = i < 2
+        let x = if i % 2 == 0 { HALF_T } else { -HALF_T }
+        let z = if front { TO_F } else { -TO_R }
+        // What this tyre stands on.
+        let wl = gr.lat + x * cf + z * cl
+        let under = t.surface(c.at, wl)
+        c.under[i] = under
+        let mu = grip * (match under { 3 => 1.0f32, 4 => mix(0.98, 0.72, sat(wet * 1.4)), 2 => 0.93f32, 0 => mix(0.52, 0.36, sat(wet)), _ => 0.50f32 })
+        if under == G_GRAVEL { slow += 1.9 * sat(sp / 8.0) } else if under == G_GRASS { slow += 0.35 * sat(sp / 8.0) }
+        if under == G_KERB { c.shake = fmax(c.shake, 0.55) } else if under != G_ROAD && under != G_TARMAC { c.shake = fmax(c.shake, 0.85) }
+        let n = c.load[i]
+        // Grip grows a little more slowly than load.
+        let most = mu * n * (1.09 - 0.0115 * n)
+        let gx = vf - c.w * x
+        let gy = vl + c.w * z
+        let along = if front { gx * cs + gy * ss } else { gx }
+        let side = if front { gy * cs - gx * ss } else { gy }
+        let slip = atan2f(side, fmax(absf(along), 3.0)) / (if front { PEAK_F } else { PEAK_R })
+        // Force asked of the tyre along its own direction.
+        let ask = -stop * (if front { 0.275 } else { 0.225 }) - back * 0.25
+        if !front { ask += push * 0.5 }
+        let use_ = ask / most
+        let spin: f32 = 0.0
+        if aids {
+            // Electronics leave the tyre enough to steer with.
+            let left_ = (1.0 - sq(fmin(absf(bite(slip)), 1.0) * 0.90)).sqrt()
+            use_ = clampf(use_, -fmax(left_, 0.55) * 0.97, left_ * 0.97)
+        } else if absf(use_) > 1.0 {
+            spin = fmin(absf(use_) - 1.0, 1.5)
+            use_ = signf(use_) * (1.0 - 0.13 * sat(spin * 2.0))
+        }
+        let keep = if spin > 0.0 { 0.42f32 } else { (1.0 - sq(use_) * 0.985).sqrt() }
+        let sy = -bite(slip) * most * keep
+        let sx = use_ * most
+        // Rub: how far past its best the tyre is, for smoke, marks and noise.
+        let over = fmax(absf(slip) - 1.25, 0.0) * 0.8 + spin * 1.6
+        c.slide[i] = damp(c.slide[i], sat(over) * sat(sp / 9.0), 18.0, h)
+        let locked = spin > 0.0 && ask < 0.0
+        let rate = if locked { sp * 0.12 } else if spin > 0.0 { sp + 14.0 * spin } else { along }
+        c.turn[i] = rate
+        c.roll_a[i] = c.roll_a[i] + rate / 0.36 * h
+        if c.roll_a[i] > TAU * 64.0 { c.roll_a[i] -= TAU * 64.0 }
+        c.sus[i] = damp(c.sus[i], clampf((n - 2.6) * -0.0024, -0.030, 0.012) + (if under == G_KERB { 0.020f32 } else { 0.0f32 }), 30.0, h)
+        let bx = if front { sx * cs - sy * ss } else { sx }
+        let by = if front { sx * ss + sy * cs } else { sy }
+        ff += bx
+        fl += by
+        mz += z * by - x * bx
+    }
+    c.ax = damp(c.ax, ff - drag, 26.0, h)
+    c.ay = damp(c.ay, fl, 26.0, h)
+    let af = ff - drag - slow * signf(vf) - G * rise - 0.10 * clampf(vf, -1.0, 1.0)
+    let al = fl - G * lean
+    c.v = c.v.mad(f, af * h).mad(l, al * h)
+    c.w += mz / (YAW_K * YAW_K) * h
+    c.w *= 1.0 - fmin(h * (0.8 + 0.022 * sp), 0.5)
+    // Parked cars stay parked.
+    if want.gas < 0.02 && c.v.len2() < 0.4 {
+        c.v = c.v.scale(1.0 - fmin(h * 8.0, 1.0))
+        c.w *= 1.0 - fmin(h * 8.0, 1.0)
+    }
+    c.p = c.p.mad(c.v, h)
+    c.yaw = wrap_pi(c.yaw + c.w * h)
+
+    // Gearbox.
+    c.shift = fmax(c.shift - h, 0.0)
+    let top = GEARS[c.gear.to_u64()]
+    let low: f32 = if c.gear > 0 { GEARS[(c.gear - 1).to_u64()] } else { 0.0 }
+    if vf > top * 0.985 && c.gear < 7 && c.shift <= 0.0 {
+        c.gear += 1
+        c.shift = 0.045
+    } else if c.gear > 0 && vf < low * 0.80 && c.shift <= 0.0 {
+        c.gear -= 1
+        c.shift = 0.055
+    }
+    let spun = fmax(c.slide[2], c.slide[3]) * c.gas * 0.15
+    let r = 0.30 + 0.70 * sat(fmax(vf, 0.0) / GEARS[c.gear.to_u64()]) + spun
+    if sp < 3.0 { r = fmax(r, 0.30 + c.gas * 0.46) }
+    c.rpm = damp(c.rpm, fmin(r, 1.02), 32.0, h)
+
+    // Rubber: work heats it, sliding wears it.
+    let work = (absf(c.ay) + absf(ff) * 0.6) * sp * 0.00011
+    c.heat = damp(c.heat, 0.62 + work * 1.5 - wet * 0.10, 0.10, h)
+    let life: f32 = match c.compound { 0 => 1.55, 1 => 1.0, 2 => 0.68, 3 => mix(2.6, 1.0, sat(wet * 1.6)), _ => mix(3.6, 0.9, sat(wet * 1.4)) }
+    c.wear = fmin(c.wear + h * life * (work * 0.0034 + (c.slide[0] + c.slide[1] + c.slide[2] + c.slide[3]) * 0.0010), 1.0)
+
+    // Stand the body on the ground.
+    let g2 = t.ground(c.at, c.p)
+    c.p.y = g2.y
+    let up = v3(-rise * f.x - lean * l.x, 1.0, -rise * f.z - lean * l.z).norm()
+    c.up = up
+    c.pitch = damp(c.pitch, clampf(-c.ax * 0.00052, -0.014, 0.022), 12.0, h)
+    c.tilt = damp(c.tilt, clampf(c.ay * 0.00042, -0.018, 0.018), 12.0, h)
+    c.barrier(t, h)
+}
+
+/// Keeps the car on its side of the walls and takes the speed out of a hit.
+fn Machine.barrier(mut c: Machine, t: Track, h: f32) {
+    let n = t.n[c.at]
+    let d = t.d[c.at]
+    let f = c.fwd()
+    let reach = absf(f.dot(n)) * 2.62 + absf(f.dot(d)) * 0.98
+    let s: u64 = if c.lat >= 0.0 { 0 } else { 1 }
+    let sg: f32 = if s == 0 { 1.0 } else { -1.0 }
+    let far = absf(c.lat)
+    let most = t.wall[s][c.at] - (if t.tarmac[s][c.at] > 0.8 || t.gravel[s][c.at] > 0.8 { 0.95f32 } else { 0.05f32 })
+    let least: f32 = -99.0
+    let m = t.along_line(c.at)
+    if s == t.pit && m > -PIT_IN + 12.0 && m < PIT_OUT - 12.0 {
+        let face = t.half[c.at] + PIT_WALL
+        if far < face + 0.3 { most = face } else { least = face + 0.6 }
+        if far >= face + 0.3 { most = t.half[c.at] + PIT_FRONT - 0.3 }
+    }
+    c.scrape = damp(c.scrape, 0.0, 9.0, h)
+    let over = far + reach - most
+    let push: f32 = 0.0
+    if over > 0.0 { push = -sg * over } else if far - reach < least { push = sg * (least - far + reach) }
+    if push == 0.0 { return }
+    c.p = c.p.mad(n, push)
+    let dir = signf(push)
+    let into = -(c.v.x * n.x + c.v.z * n.z) * dir
+    if into > 0.0 {
+        c.v = c.v.mad(n, dir * into * 1.22)
+        let run = c.v.x * d.x + c.v.z * d.z
+        c.v = c.v.mad(d, -run * fmin(into * 0.012 + h * 0.5, 0.4))
+        // The nose or tail swings back along the wall.
+        let sw = f.dot(n) * -dir * f.dot(d)
+        c.w += sw * fmin(into * 0.35, 3.0) * (if f.dot(n) * -dir > 0.0 { -1.0f32 } else { 1.0f32 }) * 0.6
+        if into > 1.2 {
+            c.hit = fmax(c.hit, into)
+            c.hit_at = c.p.mad(n, -dir * 1.0).mad(f, 1.8 * signf(f.dot(n) * -dir))
+            c.damage = fmin(c.damage + fmax(into - 5.0, 0.0) * 0.030, 1.0)
+        }
+        c.scrape = fmax(c.scrape, sat(absf(run) / 30.0))
+    }
+}
+
+/// Two cars in contact: three discs along each, pushed apart and traded momentum.
+pub fn touch(mut a: Machine, mut b: Machine) -> f32 {
+    let r = b.p.sub(a.p)
+    if r.x * r.x + r.z * r.z > 36.0 { return 0.0 }
+    let fa = a.fwd()
+    let fb = b.fwd()
+    let hard: f32 = 0.0
+    for i in 0..3 {
+        for j in 0..3 {
+            let za = -1.75 + i.to_f32() * 1.85
+            let zb = -1.75 + j.to_f32() * 1.85
+            let e = b.p.mad(fb, zb).sub(a.p.mad(fa, za))
+            let d2 = e.x * e.x + e.z * e.z
+            if d2 < 3.72 && d2 > 0.0001 {
+                let d = d2.sqrt()
+                let n = v3(e.x / d, 0.0, e.z / d)
+                let over = 1.929 - d
+                a.p = a.p.mad(n, -over * 0.5)
+                b.p = b.p.mad(n, over * 0.5)
+                let into = a.v.sub(b.v).dot(n)
+                if into > 0.0 {
+                    let k = into * 0.62
+                    a.v = a.v.mad(n, -k)
+                    b.v = b.v.mad(n, k)
+                    a.w += (za * n.dot(a.left())) * -k * 0.10
+                    b.w += (zb * n.dot(b.left())) * k * 0.10
+                    hard = fmax(hard, into)
+                }
+            }
+        }
+    }
+    if hard > 1.0 {
+        let mid = a.p.lerp(b.p, 0.5).add(v3(0.0, 0.3, 0.0))
+        a.hit = fmax(a.hit, hard * 0.8)
+        b.hit = fmax(b.hit, hard * 0.8)
+        a.hit_at = mid
+        b.hit_at = mid
+        a.damage = fmin(a.damage + fmax(hard - 5.0, 0.0) * 0.018, 1.0)
+        b.damage = fmin(b.damage + fmax(hard - 5.0, 0.0) * 0.012, 1.0)
+    }
+    hard
+}
+
+/// The most curvature the car can hold at this speed.
+pub fn Machine.max_bend(c: Machine, wet: f32) -> f32 {
+    let v2 = fmax(c.v.len2(), 16.0)
+    TYRE_MU * c.grip(wet) * (G + DOWNFORCE * v2 * c.down) / v2
+}
+
+/// Turns a hand position in -1..1 into a wheel angle that asks for no more than the tyres have,
+/// and catches the tail when it steps out.
+pub fn Machine.hands(c: Machine, x: f32, wet: f32) -> f32 {
+    let v = fmax(c.speed(), 1.0)
+    let most = fmin(std.f32.atan(BASE * c.max_bend(wet)) + PEAK_F * 0.98, 0.40)
+    let tail = atan2f(c.v.dot(c.left()) - c.w * TO_R, fmax(v, 6.0))
+    let catch_ = if absf(tail) > 0.045 && v > 8.0 { (tail - signf(tail) * 0.045) * 0.95 } else { 0.0 }
+    clampf(x * most + catch_, -0.44, 0.44)
+}
+
+/// A driver following the line, shifted `off` metres to the left, at a share of the car's best pace.
+pub fn Machine.pilot(c: Machine, t: Track, off: f32, pace: f32, wet: f32) -> Pedals {
+    let v = fmax(c.speed(), 0.0)
+    let n = t.p.len()
+    let ahead = clampf(3.6 + v * 0.235, 5.0, 30.0)
+    let q = c.at.to_f32() + ahead / t.ds
+    let i = q.to_u64()
+    let fr = q - i.to_f32()
+    let aim = t.at_off(i, off).lerp(t.at_off(i + 1, off), fr)
+    let r = aim.sub(c.p)
+    let f = c.fwd()
+    let l = c.left()
+    let eta = atan2f(r.x * l.x + r.z * l.z, r.x * f.x + r.z * f.z)
+    let dist = fmax((r.x * r.x + r.z * r.z).sqrt(), 1.0)
+    let bend = 2.0 * sinf(eta) / dist
+    // Tyres need slip to turn, the front more than the rear.
+    let ask = bend * v * v / (TYRE_MU * c.grip(wet) * (G + DOWNFORCE * v * v))
+    let steer = std.f32.atan(BASE * bend) + clampf(ask, -1.0, 1.0) * (PEAK_F - PEAK_R) * 0.75 + (bend * v - c.w) * 0.035
+    let tail = atan2f(c.v.dot(l) - c.w * TO_R, fmax(v, 6.0))
+    if absf(tail) > 0.07 { steer += (tail - signf(tail) * 0.07) * 0.9 }
+    let goal = fmin(t.v[(c.at + (v * 0.05 / t.ds).to_u64()) % n], t.v[(c.at + (v * 0.13 / t.ds).to_u64()) % n]) * pace
+    let e = goal - v
+    Pedals {
+        steer: clampf(steer, -0.44, 0.44),
+        gas: if e > 0.0 { sat(0.25 + e * 0.6) } else { sat(0.22 + e * 0.5) },
+        brake: if e < -0.35 { sat((-e - 0.35) * 0.30) } else { 0.0 },
+        boost: false, wing: false,
+    }
+}
+/// A point on the line moved sideways but kept on the road.
+pub fn Track.at_off(t: Track, i: u64, off: f32) -> V3 {
+    let k = i % t.p.len()
+    let lim = t.half[k] - 1.05
+    t.p[k].mad(t.n[k], clampf(t.line[k] + off, -lim, lim))
+}

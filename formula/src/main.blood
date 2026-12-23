@@ -1,0 +1,146 @@
+/// Formula Blood's entry points. The page calls `vm_open` once, then `vm_step` and `vm_pull` every frame.
+namespace formula
+
+pub const SPOT: V3 = V3 { x: 246.0, y: 0.0, z: 434.6 }
+
+pub struct Game { pub r: Render, pub w: World, pub track: Track, pub stage: u32, pub cam: Cam, pub focus: V3, pub sky: Sky, pub look: Look, pub t: f32, pub free: bool, pub meshes: Mesh }
+
+@export("vm_open")
+pub fn vm_open(seed: u32, mobile: u32) -> u64 {
+    std.hot.box_new<Game>(Game {
+        r: Render.new(mobile != 0), w: World.new(), track: Track.none(), stage: 0, cam: Cam { p: v3(0.0, 2.0, 0.0), f: v3(0.0, 0.0, 1.0), up: v3(0.0, 1.0, 0.0), fov: 1.0 },
+        focus: V3 {}, sky: sky_at(15.0, 0.2, 0.0, 0.0), look: Look {}, t: 0.0, free: true, meshes: Mesh.new(),
+    })
+}
+fn Game.go(mut g: Game, id: u32) {
+    let v = venue(id)
+    g.track.build(id)
+    g.w = World.new()
+    g.w.build(g.track)
+    g.r.g.buffer_u32(1, 0, g.w.mesh.v)
+    g.r.g.buffer_u32(2, 1, g.w.mesh.i)
+    g.r.g.vao(1, 1, 2, 32, MESH_ATTRS)
+    g.w.mesh.v = []
+    g.w.mesh.i = []
+    if v.hour > 19.0 {
+        let b = bake_lights(g.w)
+        upload_bake(mut g.r.g, g.w, b, TX_GRID, TX_GDIR)
+    } else { upload_open(mut g.r.g, TX_GRID, TX_GDIR) }
+    g.sky = sky_at(v.hour, v.cloud, v.wet, v.rain)
+    g.r.set.lap = g.track.len
+    g.r.set.scape = id
+    g.r.set.sea = id == B_BASTION
+    g.r.set.pits = if g.track.pit == 0 { 1.0 } else { -1.0 }
+    g.r.far_at = v3(9999.0, 0.0, 0.0)
+    g.r.cut = true
+}
+fn Game.load(mut g: Game) {
+    let s = g.stage
+    let size: u32 = if g.r.mobile { 256 } else { 512 }
+    if s == 0 {
+        g.r.programs()
+        g.r.fixed_targets()
+        g.r.g.texture(TX_ALB, T_ARRAY, F_SRGB8, size, size, N_LAYERS, 0, S_LINEAR | S_MIPS | S_REPEAT)
+        g.r.g.texture(TX_DET, T_ARRAY, F_RGBA8, size, size, N_LAYERS, 0, S_LINEAR | S_MIPS | S_REPEAT)
+        build_font(mut g.r.g, TX_FONT)
+        build_type(mut g.r.g, TX_TYPE, if g.r.mobile { 768 } else { 1024 })
+    } else if s <= N_LAYERS {
+        build_layer(mut g.r.g, TX_ALB, TX_DET, s - 1, size)
+        if s == N_LAYERS {
+            g.r.g.mips(TX_ALB)
+            g.r.g.mips(TX_DET)
+        }
+    } else if s == N_LAYERS + 1 {
+        let p = Mesh.new()
+        g.r.props = build_props(mut p, g.r.mobile)
+        g.r.room = build_showroom(mut p, SPOT)
+        g.r.g.buffer_u32(3, 0, p.v)
+        g.r.g.buffer_u32(4, 1, p.i)
+        g.r.g.vao(2, 3, 4, 32, MESH_ATTRS)
+    } else if s == N_LAYERS + 2 {
+        let m = Mesh.new()
+        g.r.cm = build_formula(mut m, g.r.mobile)
+        g.r.g.buffer_u32(5, 0, m.v)
+        g.r.g.buffer_u32(6, 1, m.i)
+        g.r.g.vao(3, 5, 6, 32, MESH_ATTRS)
+    }
+    g.stage += 1
+}
+const READY: u32 = N_LAYERS + 3
+
+@export("vm_step")
+pub fn vm_step(h: u64, input: [f32]) -> u32 {
+    let .Some(g) = std.hot.try_box_take<Game>(h) else { return 0 }
+    defer { std.hot.box_put<Game>(h, move g) }
+    if g.stage < READY {
+        g.load()
+        return g.r.g.c.len().to_u32()
+    }
+    if g.stage == READY {
+        g.stage += 1
+        return 0
+    }
+    let w = input[1].to_u32()
+    let hh = input[2].to_u32()
+    let dt = input[0]
+    g.t += dt
+    if w != g.r.w || hh != g.r.h { g.r.canvas_targets(w, hh) }
+    g.r.inst.clear()
+    g.r.near.clear()
+    g.r.cast.clear()
+    g.r.cast_far.clear()
+    g.r.mirror.clear()
+    g.r.cars.clear()
+    g.r.dyns.clear()
+    g.r.sprites.clear()
+    g.r.hud.clear()
+    let k = g.track.find_all(g.focus)
+    let gr = g.track.ground(k, g.focus)
+    g.focus.y = gr.y
+    g.r.set.level = gr.y
+    for q in 0..20u64 {
+        let i = (k + q * 4) % g.track.p.len()
+        let p = g.track.beside(i, if q % 2 == 0 { 2.4 } else { -2.4 })
+        let m = M4.yaw(p, atan2f(g.track.d[i].x, g.track.d[i].z))
+        g.r.cars.push(CarDraw { m, team: (q / 2).to_u32() % 10, number: 3 + (q * 7).to_u32() % 90, damage: 0.0, flags: 0, seed: q.to_f32() + 1.0, steer: if q == 0 { 0.2 } else { 0.0 }, roll_a: [0.0; 4], rate: [0.0; 4], sus: [0.0; 4], compound: (q % 5).to_u32(), wear: 0.3, flap: if q % 2 == 0 { 0.0 } else { 1.0 }, gear: 3, speed: 60.0, rpm: 0.85, inside: false })
+    }
+    g.look.dt = dt
+    g.r.draw(g.w, g.cam, g.focus, g.sky, g.t, 3.0, g.look)
+    g.r.g.c.len().to_u32()
+}
+
+@export("vm_pull")
+pub fn vm_pull(h: u64, mut out: [u32]) -> u32 {
+    let .Some(g) = std.hot.try_box_take<Game>(h) else { return 0 }
+    defer { std.hot.box_put<Game>(h, move g) }
+    let n = g.r.g.c.len()
+    if n > out.len() { return 0 }
+    for i in 0..n { out[i] = g.r.g.c[i] }
+    g.r.g.c.clear()
+    n.to_u32()
+}
+@export("vm_debug")
+pub fn vm_debug(h: u64, a: [f32]) {
+    let .Some(g) = std.hot.try_box_take<Game>(h) else { return }
+    defer { std.hot.box_put<Game>(h, move g) }
+    if a[0] > 0.5 {
+        g.go(a[1].to_u32())
+        return
+    }
+    // Metres round the lap, sideways, up, turn, pitch, lens.
+    let i = (a[1] / g.track.ds).to_u64() % g.track.p.len()
+    let p = g.track.beside(i, a[2])
+    g.focus = p
+    g.cam.p = p.add(v3(0.0, a[3], 0.0))
+    let y = atan2f(g.track.d[i].x, g.track.d[i].z) + a[4]
+    g.cam.f = v3(sinf(y) * cosf(a[5]), sinf(a[5]), cosf(y) * cosf(a[5]))
+    g.cam.fov = a[6]
+}
+@export("vm_save")
+pub fn vm_save(h: u64, mut out: [u32]) -> u32 { 0 }
+@export("vm_restore")
+pub fn vm_restore(h: u64, a: [u32]) { }
+@export("vm_peek")
+pub fn vm_peek(h: u64, i: u32, mut o: [f32]) { }
+@export("vm_sound")
+pub fn vm_sound(h: u64, mut out: [f32]) { }

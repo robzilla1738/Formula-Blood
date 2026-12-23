@@ -1,0 +1,421 @@
+/// Planting and trackside furniture. All kinds share one mesh; each owns an index range per level of detail.
+namespace formula
+
+@derive(Copy)
+pub struct Range { pub first: u32 = 0, pub count: u32 = 0 }
+
+pub fn Mesh.mark(m: Mesh) -> u32 { m.i.len().to_u32() }
+
+fn leaf_card(mut m: Mesh, p: V3, yaw: f32, tilt: f32, s: f32) {
+    let r = v3(cosf(yaw), 0.0, -sinf(yaw))
+    let f = v3(sinf(yaw), 0.0, cosf(yaw))
+    let u = v3(0.0, cosf(tilt), 0.0).mad(f, sinf(tilt))
+    let a = p.mad(r, -s).mad(u, -s)
+    let b = p.mad(r, s).mad(u, -s)
+    let c = p.mad(r, s).mad(u, s)
+    let d = p.mad(r, -s).mad(u, s)
+    let i = m.vert(a, p.norm(), 0.0, 0.0)
+    let _ = m.vert(b, p.norm(), 1.0, 0.0)
+    let _ = m.vert(c, p.norm(), 1.0, 1.0)
+    let _ = m.vert(d, p.norm(), 0.0, 1.0)
+    m.tri(i, i + 1, i + 2)
+    m.tri(i, i + 2, i + 3)
+}
+
+/// A crown of leaf cards whose normals point outward, so it shades like one soft volume.
+fn crown(mut m: Mesh, c: V3, rx: f32, ry: f32, n: u32, s: f32, seed: u32) {
+    m.set(mat4b(M_LEAF, 0, 0, 0), 0xffffffff)
+    let r = Rng { s: seed }
+    for _ in 0..n {
+        let a = r.range(0.0, TAU)
+        let h = r.range(-0.9, 1.0)
+        let q = (1.0 - h * h).sqrt()
+        let d = v3(cosf(a) * q, h, sinf(a) * q)
+        let k = 0.55 + 0.45 * r.f().sqrt()
+        let p = v3(c.x + d.x * rx * k, c.y + d.y * ry * k, c.z + d.z * rx * k)
+        let yaw = r.range(0.0, PI)
+        let tilt = r.range(-0.9, 0.9)
+        let i0 = m.count()
+        let shade = 0.55 + 0.45 * k * (0.6 + 0.4 * (h * 0.5 + 0.5))
+        m.tint = rgba(shade * r.range(0.85, 1.0), shade, shade * 0.85, 1.0)
+        leaf_card(mut m, p, yaw, tilt, s * r.range(0.8, 1.25))
+        let nn = pack_n(d.add(v3(0.0, 0.35, 0.0)).norm(), 0.0)
+        for v in 0..4 { m.v[((i0 + v.to_u32()) * 8 + 3).to_u64()] = nn }
+    }
+}
+
+pub fn build_props(mut m: Mesh, mobile: bool) -> [Range; 48] {
+    let out: [Range; 48] = [Range {}; 48]
+    for lod in 0u32..3 {
+        for k in 0u32..N_KINDS {
+            let i = (lod * N_KINDS + k).to_u64()
+            let first = m.mark()
+            if lod == 0 || k == P_OAK || k == P_PINE || k == P_POPLAR || k == P_YACHT || k == P_BUSH {
+                prop_mesh(mut m, k, if mobile && lod == 0 { 1 } else { lod })
+                out[i] = Range { first, count: m.mark() - first }
+            } else {
+                out[i] = out[k.to_u64()]
+            }
+        }
+    }
+    out
+}
+
+/// A drooping conifer bough: a card bent once along its length.
+fn bough(mut m: Mesh, o: V3, a: f32, len: f32, wide: f32, droop: f32, shade: f32) {
+    let d = v3(cosf(a), 0.0, sinf(a))
+    let s = v3(-sinf(a), 0.0, cosf(a))
+    m.set(mat4b(M_LEAF, 2, 0, 0), rgba(shade, shade, shade * 0.95, 1.0))
+    let p1 = o.mad(d, len * 0.55).add(v3(0.0, -droop * 0.30, 0.0))
+    let p2 = o.mad(d, len).add(v3(0.0, -droop, 0.0))
+    let base = m.count()
+    for k in 0..3 {
+        let p = if k == 0 { o } else if k == 1 { p1 } else { p2 }
+        let n = v3(0.0, 0.85, 0.0).add(d.scale(0.55)).norm()
+        let sag = v3(0.0, -wide * 0.16, 0.0)
+        let _ = m.vert(p.mad(s, -wide).add(sag), n.mad(s, -0.35).norm(), 0.0, k.to_f32() * 0.5)
+        let _ = m.vert(p.mad(s, wide).add(sag), n.mad(s, 0.35).norm(), 1.0, k.to_f32() * 0.5)
+    }
+    for k in 0u32..2 {
+        let q = base + k * 2
+        m.tri(q, q + 1, q + 3)
+        m.tri(q, q + 3, q + 2)
+    }
+}
+
+fn paint(mut m: Mesh, r: f32, g: f32, b: f32) { m.set(mat4b(M_PAINT, 0, 0, 0), rgba(r, g, b, 1.0)) }
+
+fn prop_mesh(mut m: Mesh, kind: u32, lod: u32) {
+    let up = v3(0.0, 1.0, 0.0)
+    if kind == P_PALM {
+        m.tex(L_BARK, 20, 0xffc8c0b8)
+        let last = v3(0.0, 0.0, 0.0)
+        for k in 0..9 {
+            let t = (k + 1).to_f32() / 9.0
+            let p = v3(t * t * 0.9, t * 8.6, 0.0)
+            m.tube(last, p, 0.23 - t * 0.09 + 0.03, 0.23 - t * 0.09, 10, false)
+            last = p
+        }
+        let r = Rng { s: 99 }
+        for k in 0..20 {
+            let a = k.to_f32() * 2.399
+            let lift = 0.95 - k.to_f32() * 0.075
+            let dir = v3(cosf(a), 0.0, sinf(a))
+            let sd = v3(-sinf(a), 0.0, cosf(a))
+            let len = r.range(2.7, 3.4)
+            for s in 0..14 {
+                let t0 = s.to_f32() / 14.0
+                let t1 = t0 + 0.0714
+                let y0 = lift * t0 * 1.6 - t0 * t0 * 2.6
+                let y1 = lift * t1 * 1.6 - t1 * t1 * 2.6
+                let p0 = last.mad(dir, t0 * len).mad(up, y0)
+                let p1 = last.mad(dir, t1 * len).mad(up, y1)
+                let shade = 0.55 + t0 * 0.35
+                m.set(mat4b(M_LEAF, 1, 0, 0), rgba(shade * 0.78, shade, shade * 0.5, 1.0))
+                let w = sinf(fmin(t0 * 1.1 + 0.12, 1.0) * PI) * 0.62 + 0.06
+                for e in 0..2 {
+                    let q = sd.scale(if e == 0 { w } else { -w })
+                    let tip = p1.add(q).mad(dir, w * 0.45).mad(up, -w * 0.55)
+                    let n = up.mad(sd, if e == 0 { 0.5 } else { -0.5 }).norm()
+                    let i = m.vert(p0, n, 0.5, t0)
+                    let _ = m.vert(p0.lerp(p1, 0.62), n, 0.5, t0)
+                    let _ = m.vert(tip, n, 0.5, t0)
+                    m.tri(i, i + 1, i + 2)
+                }
+            }
+        }
+        return
+    }
+    if kind == P_OAK {
+        // Twelve metres of broadleaf: a leaning trunk, forked limbs, and a crown made of lobes.
+        m.tex(L_BARK, 12, 0xff9aa0a4)
+        let seg: u32 = if lod == 0 { 10 } else { 5 }
+        m.tube(v3(0.0, -0.4, 0.0), v3(0.12, 2.6, 0.05), 0.42, 0.27, seg, false)
+        m.tube(v3(0.12, 2.6, 0.05), v3(0.0, 6.2, 0.2), 0.27, 0.12, seg, false)
+        let r = Rng { s: 41 }
+        for k in 0..7 {
+            let a = k.to_f32() * 2.4 + 0.4
+            let h = 4.6 + (k % 3).to_f32() * 1.7 + r.range(-0.3, 0.3)
+            let far: f32 = if k == 6 { 0.3 } else { r.range(1.7, 2.6) }
+            let c = v3(cosf(a) * far, if k == 6 { 9.4 } else { h }, sinf(a) * far)
+            if lod == 0 {
+                m.tex(L_BARK, 12, 0xff9aa0a4)
+                m.tube(v3(0.1, 2.3 + k.to_f32() * 0.35, 0.05), c, 0.13, 0.04, 6, false)
+            }
+            let n: u32 = match lod { 0 => 78, 1 => 22, _ => 6 }
+            let s: f32 = match lod { 0 => 0.62, 1 => 1.10, _ => 1.95 }
+            crown(mut m, c, if k == 6 { 1.9 } else { 2.0 }, 1.65, n, s, 50 + k.to_u32())
+        }
+        return
+    }
+    if kind == P_POPLAR {
+        m.tex(L_BARK, 12, 0xff9aa0a4)
+        m.tube(v3(0.0, -0.4, 0.0), v3(0.0, 9.0, 0.0), 0.24, 0.08, if lod == 0 { 8 } else { 4 }, false)
+        let n: u32 = match lod { 0 => 70, 1 => 22, _ => 6 }
+        let s: f32 = match lod { 0 => 0.50, 1 => 0.90, _ => 1.55 }
+        for k in 0..6 {
+            let y = 2.2 + k.to_f32() * 2.0
+            crown(mut m, v3(0.0, y, 0.0), 1.35 - absf(k.to_f32() - 2.0) * 0.17, 1.5, n, s, 70 + k.to_u32())
+        }
+        return
+    }
+    if kind == P_PINE {
+        m.tex(L_BARK, 10, 0xff808890)
+        m.tube(v3(0.0, -0.5, 0.0), v3(0.0, 17.0, 0.0), 0.30, 0.03, if lod == 0 { 9 } else { 4 }, false)
+        let rows: u32 = match lod { 0 => 21, 1 => 11, _ => 6 }
+        let per: u32 = match lod { 0 => 8, 1 => 6, _ => 4 }
+        let r = Rng { s: 9 }
+        for j in 0..rows {
+            let t = (j.to_f32() + 0.3) / rows.to_f32()
+            let y = 2.0 + t * 15.4
+            let len = (1.0 - t).sqrt() * 3.5 * r.range(0.86, 1.1) + 0.35
+            for i in 0..per {
+                let a = (i.to_f32() + r.range(-0.2, 0.2)) / per.to_f32() * TAU + j.to_f32() * 1.13
+                let wide = len * (match lod { 0 => 0.36f32, 1 => 0.52f32, _ => 0.85f32 })
+                bough(mut m, v3(0.0, y + r.range(-0.2, 0.2), 0.0), a, len * r.range(0.85, 1.1), wide, len * mix(0.42, 0.18, t), r.range(0.72, 1.0) * mix(0.72, 1.05, t))
+            }
+        }
+        return
+    }
+    if kind == P_BUSH {
+        crown(mut m, v3(0.0, 0.6, 0.0), 1.0, 0.7, if lod == 0 { 40 } else { 10 }, if lod == 0 { 0.42 } else { 0.8 }, 8)
+        return
+    }
+    if kind == P_LAMP {
+        m.tex(L_METAL, 14, 0xff3c3a38)
+        m.tube(v3(0.0, 0.0, 0.0), v3(0.0, 7.2, 0.0), 0.10, 0.06, 10, false)
+        m.tube(v3(0.0, 7.2, 0.0), v3(0.0, 7.68, 2.2), 0.05, 0.045, 8, false)
+        m.set(mat4b(M_GLOW, 200, 4, 0), 0xffffffff)
+        m.aabb(v3(-0.13, 7.55, 2.0), v3(0.13, 7.62, 2.85), ALL)
+        return
+    }
+    if kind == P_FLOOD {
+        // A lattice mast leaning a bank of lamps out over the track.
+        m.tex(L_METAL, 12, 0xffa8a8ac)
+        for e in 0..4 {
+            let x: f32 = if e % 2 == 0 { -0.32 } else { 0.32 }
+            let z: f32 = if e < 2 { -0.32 } else { 0.32 }
+            m.tube(v3(x, -1.0, z), v3(x * 0.6, 12.4, z * 0.6), 0.055, 0.04, 6, false)
+        }
+        for e in 0..9 {
+            let y = e.to_f32() * 1.35
+            let s: f32 = if e % 2 == 0 { 0.30 } else { -0.30 }
+            m.tube(v3(-s, y, 0.30), v3(s, y + 1.35, 0.27), 0.024, 0.024, 4, false)
+            m.tube(v3(0.30, y, s), v3(0.27, y + 1.35, -s), 0.024, 0.024, 4, false)
+            m.tube(v3(-0.30, y, -s), v3(-0.27, y + 1.35, s), 0.024, 0.024, 4, false)
+        }
+        m.tube(v3(0.0, 12.3, 0.0), v3(0.0, 12.9, 4.4), 0.11, 0.08, 8, false)
+        m.tube(v3(0.0, 9.6, 0.0), v3(0.0, 12.75, 2.9), 0.06, 0.05, 6, false)
+        paint(mut m, 0.10, 0.10, 0.11)
+        m.aabb(v3(-2.1, 12.55, 3.5), v3(2.1, 12.95, 5.0), ALL)
+        m.set(mat4b(M_GLOW, 255, 1, 0), rgba(1.0, 0.97, 0.92, 1.0))
+        for i in 0..6 { for j in 0..2 { m.aabb(v3(-1.98 + i.to_f32() * 0.68, 12.50, 3.62 + j.to_f32() * 0.66), v3(-1.42 + i.to_f32() * 0.68, 12.56, 4.18 + j.to_f32() * 0.66), 8) } }
+        return
+    }
+    if kind == P_BOARD {
+        // Distance board: the shader prints 50, 100 or 150 from the instance.
+        m.tex(L_METAL, 14, 0xff707074)
+        m.aabb(v3(-0.42, 0.0, -0.06), v3(-0.36, 1.0, 0.0), NO_BASE)
+        m.aabb(v3(0.36, 0.0, -0.06), v3(0.42, 1.0, 0.0), NO_BASE)
+        paint(mut m, 0.9, 0.9, 0.9)
+        m.aabb(v3(-0.66, 0.9, -0.05), v3(0.66, 1.9, 0.0), ALL)
+        m.set(mat4b(M_BOARD, 0, 7, 0), 0xffffffff)
+        m.quad_uv(v3(-0.62, 0.94, 0.012), v3(0.62, 0.94, 0.012), v3(0.62, 1.86, 0.012), v3(-0.62, 1.86, 0.012), 0.0, 0.0, 1.35, 1.0)
+        return
+    }
+    if kind == P_MARSHAL {
+        paint(mut m, 0.92, 0.38, 0.05)
+        m.aabb(v3(-1.2, 1.1, -1.0), v3(1.2, 1.9, 1.0), 51)
+        paint(mut m, 0.88, 0.88, 0.88)
+        m.aabb(v3(-1.4, 3.1, -1.2), v3(1.4, 3.25, 1.2), ALL)
+        m.tex(L_METAL, 10, 0xff9c9ca0)
+        for e in 0..4 { m.aabb(v3(if e % 2 == 0 { -1.2 } else { 1.12 }, -1.0, if e < 2 { -1.0 } else { 0.92 }), v3(if e % 2 == 0 { -1.12 } else { 1.2 }, 3.1, if e < 2 { -0.92 } else { 1.0 }), NO_BASE) }
+        m.aabb(v3(-1.2, 1.0, -1.0), v3(1.2, 1.1, 1.0), ALL)
+        m.set(mat4b(M_CROWD, 200, 200, 2), 0xffffffff)
+        m.quad_uv(v3(-0.9, 1.1, 0.2), v3(0.9, 1.1, 0.2), v3(0.9, 2.72, 0.2), v3(-0.9, 2.72, 0.2), 0.0, 0.0, 1.8, 1.62)
+        // Light panel: green, yellow or red by race control.
+        paint(mut m, 0.04, 0.04, 0.045)
+        m.aabb(v3(1.5, 1.4, 0.8), v3(2.7, 2.6, 0.95), ALL)
+        m.set(mat4b(M_GLOW, 170, 7, 0), 0xffffffff)
+        m.quad_uv(v3(1.56, 1.46, 0.96), v3(2.64, 1.46, 0.96), v3(2.64, 2.54, 0.96), v3(1.56, 2.54, 0.96), 0.0, 0.0, 12.0, 12.0)
+        return
+    }
+    if kind == P_FLAG {
+        m.tex(L_METAL, 14, 0xffe0e0e4)
+        m.tube(v3(0.0, 0.0, 0.0), v3(0.0, 11.0, 0.0), 0.07, 0.04, 8, false)
+        m.ball(v3(0.0, 11.0, 0.0), 0.09, 0.09, 0.09, 8)
+        m.set(mat4b(M_FLAG, 0, 0, 0), 0xffffffff)
+        for side in 0..2 {
+            let base = m.count()
+            let n: f32 = if side == 0 { 1.0 } else { -1.0 }
+            for i in 0..13 {
+                let u = i.to_f32() / 12.0
+                let _ = m.vert(v3(0.05 + u * 3.6, 8.6, 0.0), v3(0.0, 0.0, n), u, 0.0)
+                let _ = m.vert(v3(0.05 + u * 3.6, 10.9, 0.0), v3(0.0, 0.0, n), u, 1.0)
+            }
+            for i in 0u32..12 {
+                let q = base + i * 2
+                if side == 0 {
+                    m.tri(q, q + 2, q + 3)
+                    m.tri(q, q + 3, q + 1)
+                } else {
+                    m.tri(q, q + 3, q + 2)
+                    m.tri(q, q + 1, q + 3)
+                }
+            }
+        }
+        return
+    }
+    if kind == P_YACHT {
+        // Forty metres of white superyacht, bow toward +z.
+        let n: u32 = if lod == 0 { 20 } else { 8 }
+        paint(mut m, 0.95, 0.95, 0.94)
+        plate(mut m, n, 5, true, |u, v| big_hull(u, v, 1.0))
+        plate(mut m, n, 5, false, |u, v| big_hull(u, v, -1.0))
+        plate(mut m, 1, 4, true, |u, v| big_hull(0.0, v, 1.0 - u * 2.0))
+        m.tex(L_BARK, 20, 0xff9cb8d0)
+        plate(mut m, 2, n, false, |u, v| {
+            let e = big_hull(v, 0.96, 1.0)
+            v3(mix(-e.x, e.x, u), e.y, e.z)
+        })
+        for d in 0u32..3 {
+            let t = d.to_f32()
+            let y = 3.4 + t * 2.5
+            let z0 = -13.0 + t * 3.2
+            let z1 = 10.0 - t * 3.9
+            let w = 3.3 - t * 0.55
+            m.set(mat4b(M_FACADE, 0, 200 + d, 0), rgba(0.08, 0.10, 0.12, 1.0))
+            let a = v3(-w, y, z0)
+            let b = v3(w, y, z0)
+            let c = v3(w, y, z1)
+            let e = v3(-w, y, z1)
+            let h = v3(0.0, 1.75, -0.5)
+            m.quad_uv(b, c, c.add(h), b.add(v3(0.0, 1.75, 0.0)), 0.0, 0.0, 10.0, 0.8)
+            m.quad_uv(e, a, a.add(v3(0.0, 1.75, 0.0)), e.add(h), 0.0, 0.0, 10.0, 0.8)
+            m.quad_uv(c, e, e.add(h).add(v3(0.0, 0.0, -1.2)), c.add(h).add(v3(0.0, 0.0, -1.2)), 0.0, 0.0, 4.0, 0.8)
+            m.quad_uv(a, b, b.add(v3(0.0, 1.75, 0.0)), a.add(v3(0.0, 1.75, 0.0)), 0.0, 0.0, 4.0, 0.8)
+            paint(mut m, 0.95, 0.95, 0.94)
+            m.aabb(v3(-w - 0.5, y + 1.75, z0 - 2.6), v3(w + 0.5, y + 2.2, z1 + 0.2), ALL)
+        }
+        m.tube(v3(0.0, 10.6, -4.0), v3(0.0, 14.0, -5.2), 0.25, 0.06, 6, false)
+        m.ball(v3(0.0, 11.6, -3.0), 0.9, 0.8, 0.9, if lod == 0 { 14 } else { 6 })
+        return
+    }
+    if kind == P_BOAT {
+        paint(mut m, 0.92, 0.91, 0.88)
+        plate(mut m, 10, 3, true, |u, v| small_hull(u, v, 1.0))
+        plate(mut m, 10, 3, false, |u, v| small_hull(u, v, -1.0))
+        plate(mut m, 1, 3, true, |u, v| small_hull(0.0, v, 1.0 - u * 2.0))
+        m.tex(L_BARK, 24, 0xff90b0d0)
+        plate(mut m, 2, 10, false, |u, v| {
+            let e = small_hull(v, 0.9, 1.0)
+            v3(mix(-e.x, e.x, u), e.y, e.z)
+        })
+        paint(mut m, 0.10, 0.12, 0.14)
+        m.aabb(v3(-0.9, 1.2, -0.8), v3(0.9, 2.0, 1.2), NO_BASE)
+        return
+    }
+    if kind == P_TENT {
+        paint(mut m, 0.94, 0.93, 0.92)
+        for e in 0..4 {
+            let a = (e.to_f32() + 0.5) * PI * 0.5
+            let b = a + PI * 0.5
+            let p0 = v3(cosf(a) * 7.0, 2.6, sinf(a) * 7.0)
+            let p1 = v3(cosf(b) * 7.0, 2.6, sinf(b) * 7.0)
+            let top = v3(0.0, 6.4, 0.0)
+            // The canvas sags between eave and peak.
+            plate(mut m, 4, 6, false, |u, v| {
+                let q = p1.lerp(p0, u)
+                let k = (1.0 - v)
+                v3(q.x * k, mix(top.y, q.y, 1.0 - v * v * 0.55 - v * 0.45), q.z * k)
+            })
+            m.tube(v3(p0.x, -0.5, p0.z), p0, 0.05, 0.05, 6, false)
+        }
+        paint(mut m, 0.72, 0.05, 0.04)
+        m.tube(v3(0.0, 6.2, 0.0), v3(0.0, 7.4, 0.0), 0.05, 0.03, 6, false)
+        return
+    }
+    if kind == P_TOWER {
+        m.tex(L_METAL, 12, 0xff9c9ca0)
+        for e in 0..4 { m.tube(v3(if e % 2 == 0 { -0.9 } else { 0.9 }, -1.0, if e < 2 { -0.9 } else { 0.9 }), v3(if e % 2 == 0 { -0.9 } else { 0.9 }, 7.0, if e < 2 { -0.9 } else { 0.9 }), 0.05, 0.05, 6, false) }
+        m.aabb(v3(-1.1, 6.0, -1.1), v3(1.1, 6.1, 1.1), ALL)
+        return
+    }
+    if kind == P_STAND {
+        // A team's perch on the pit wall: canopy, screens, three stools.
+        paint(mut m, 0.06, 0.06, 0.065)
+        m.aabb(v3(-1.9, 0.0, -0.4), v3(1.9, 0.9, 0.5), 51)
+        m.aabb(v3(-2.0, 2.5, -0.9), v3(2.0, 2.62, 1.1), ALL)
+        for e in 0..2 { m.aabb(v3(if e == 0 { -1.95 } else { 1.87 }, 0.0, 0.42), v3(if e == 0 { -1.87 } else { 1.95 }, 2.5, 0.5), NO_BASE) }
+        m.set(mat4b(M_BOARD, 0, 8, 0), 0xffffffff)
+        m.quad_uv(v3(-2.0, 2.62, 1.11), v3(2.0, 2.62, 1.11), v3(2.0, 3.02, 1.11), v3(-2.0, 3.02, 1.11), 0.0, 0.0, 10.0, 1.0)
+        m.quad_uv(v3(2.0, 2.62, -0.91), v3(-2.0, 2.62, -0.91), v3(-2.0, 3.02, -0.91), v3(2.0, 3.02, -0.91), 0.0, 0.0, 10.0, 1.0)
+        for e in 0..5 {
+            m.set(mat4b(M_GLOW, 60, 0, 0), rgba(0.35, 0.55, 0.75, 1.0))
+            m.aabb(v3(-1.75 + e.to_f32() * 0.72, 1.35, 0.2), v3(-1.15 + e.to_f32() * 0.72, 1.72, 0.22), 48)
+        }
+        m.set(mat4b(M_CROWD, 210, 210, 2), 0xffffffff)
+        m.quad_uv(v3(-1.6, 0.7, -0.5), v3(1.6, 0.7, -0.5), v3(1.6, 2.32, -0.5), v3(-1.6, 2.32, -0.5), 0.0, 0.0, 3.2, 1.62)
+        return
+    }
+    if kind == P_BLIMP {
+        paint(mut m, 0.90, 0.89, 0.87)
+        m.ball(v3(0.0, 0.0, 0.0), 8.5, 8.5, 30.0, 40)
+        paint(mut m, 0.72, 0.05, 0.04)
+        for e in 0..4 {
+            let a = e.to_f32() * PI * 0.5 + PI * 0.25
+            let d = v3(cosf(a), sinf(a), 0.0)
+            let q = [d.scale(3.0).add(v3(0.0, 0.0, -29.0)), d.scale(11.0).add(v3(0.0, 0.0, -30.0)), d.scale(10.0).add(v3(0.0, 0.0, -23.0)), d.scale(5.0).add(v3(0.0, 0.0, -19.0))]
+            m.quad(q[0], q[1], q[2], q[3])
+            m.quad(q[3], q[2], q[1], q[0])
+        }
+        m.aabb(v3(-1.3, -10.6, -3.0), v3(1.3, -8.2, 5.0), ALL)
+        for e in 0..2 {
+            let s: f32 = if e == 0 { 1.0 } else { -1.0 }
+            m.set(mat4b(M_BOARD, 10, 4, 0), 0xffffffff)
+            // Lettering wrapped on the flank.
+            let base = m.count()
+            for i in 0..17 {
+                for j in 0..5 {
+                    let u = i.to_f32() / 16.0
+                    let v = j.to_f32() / 4.0
+                    let z = (u - 0.5) * 36.0
+                    let y = (v - 0.5) * 5.5
+                    let w = (fmax(1.0 - sq(z / 30.0) - sq(y / 8.5), 0.0)).sqrt() * 8.5 + 0.05
+                    let _ = m.vert(v3(s * w, y, z), v3(s, y * 0.1, z * 0.01).norm(), if s > 0.0 { (1.0 - u) * 6.5 } else { u * 6.5 }, v)
+                }
+            }
+            for i in 0u32..16 { for j in 0u32..4 {
+                let q = base + i * 5 + j
+                if s > 0.0 {
+                    m.tri(q, q + 1, q + 6)
+                    m.tri(q, q + 6, q + 5)
+                } else {
+                    m.tri(q, q + 6, q + 1)
+                    m.tri(q, q + 5, q + 6)
+                }
+            } }
+        }
+        return
+    }
+}
+
+/// `patch` for scenery: the normal goes in the usual slot and uv stays free.
+fn plate(mut m: Mesh, nu: u32, nv: u32, flip: bool, f: |f32, f32| -> V3) {
+    let from = m.v.len()
+    m.patch(nu, nv, flip, f)
+    let i = from
+    while i < m.v.len() {
+        m.v[i + 4] = m.v[i]
+        m.v[i + 5] = m.v[i + 2]
+        i += 8
+    }
+}
+
+fn big_hull(u: f32, v: f32, side: f32) -> V3 {
+    let w = 4.1 * (1.0 - sq(sat((u - 0.42) / 0.58)) * 0.985) * mix(0.72, 1.0, v.sqrt())
+    v3(side * w, mix(-0.6, 3.3 + sq(sat(u - 0.4) / 0.6) * 1.2, v), mix(-19.0, 21.0 + v * 2.5, u))
+}
+fn small_hull(u: f32, v: f32, side: f32) -> V3 {
+    v3(side * 1.35 * (1.0 - sq(sat((u - 0.35) / 0.65)) * 0.97) * mix(0.6, 1.0, v), mix(-0.3, 1.1 + u * 0.3, v), mix(-4.0, 4.6, u))
+}

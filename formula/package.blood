@@ -1,0 +1,5 @@
+Package {
+    name: "formula"
+    src: "src"
+    ffi: Ffi { symbols: ["vm_*"] }
+}

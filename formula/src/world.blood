@@ -1,0 +1,582 @@
+/// Everything around a circuit: the land it lies on, the road and its run-off, barriers, stands, pits,
+/// trees, town and sea. Built whole when a circuit is chosen, then drawn in pieces.
+namespace formula
+
+@derive(Copy)
+pub struct Light { pub p: V3, pub c: V3, pub r: f32, pub roofed: bool = false }
+@derive(Copy)
+pub struct Prop { pub kind: u32, pub p: V3, pub yaw: f32, pub s: f32, pub v: f32 }
+/// A stretch of the mesh drawn as one.
+@derive(Copy)
+pub struct Chunk { pub first: u32, pub count: u32, pub lo: V3, pub hi: V3, pub near: bool }
+/// Props that stand close together.
+@derive(Copy)
+pub struct Plot { pub lo: V3, pub hi: V3, pub p0: u32, pub p1: u32 }
+
+pub const P_OAK: u32 = 0
+pub const P_PINE: u32 = 1
+pub const P_PALM: u32 = 2
+pub const P_BUSH: u32 = 3
+pub const P_LAMP: u32 = 4
+pub const P_FLOOD: u32 = 5
+pub const P_BOARD: u32 = 6
+pub const P_MARSHAL: u32 = 7
+pub const P_FLAG: u32 = 8
+pub const P_YACHT: u32 = 9
+pub const P_TENT: u32 = 10
+pub const P_TOWER: u32 = 11
+pub const P_STAND: u32 = 12
+pub const P_BOAT: u32 = 13
+pub const P_POPLAR: u32 = 14
+pub const P_BLIMP: u32 = 15
+pub const N_KINDS: u32 = 16
+/// Distance at which each kind stops being drawn, and its bounding radius.
+pub const REACH: [f32; 16] = [900.0, 1100.0, 520.0, 150.0, 300.0, 1200.0, 420.0, 300.0, 520.0, 1400.0, 700.0, 600.0, 200.0, 700.0, 1100.0, 3000.0]
+pub const GIRTH: [f32; 16] = [9.0, 11.0, 7.0, 2.0, 5.0, 18.0, 2.0, 2.5, 7.0, 26.0, 8.0, 9.0, 3.0, 7.0, 13.0, 60.0]
+
+pub struct World {
+    pub mesh: Mesh
+    pub chunks: Vec<Chunk>
+    pub props: Vec<Prop>
+    pub plots: Vec<Plot>
+    pub lights: Vec<Light>
+    pub rng: Rng
+    pub mark: u32
+    /// Land heights on a square grid.
+    pub land: Vec<f32>
+    pub near: Vec<f32>
+    pub gn: u64
+    pub gc: f32
+    pub gx: f32
+    pub gz: f32
+    /// Ground already taken: centre and radius.
+    pub taken: Vec<(f32, f32, f32)>
+    /// Roof heights on the same grid as the light field.
+    pub roofs: Vec<f32>
+    pub fenced: [Vec<bool>; 2]
+    pub tv: Vec<V3>
+}
+
+pub fn World.new() -> World {
+    World {
+        mesh: Mesh.new(), chunks: [], props: [], plots: [], lights: [], rng: Rng { s: 1 }, mark: 0, land: [], near: [], gn: 0, gc: 12.0, gx: 0.0, gz: 0.0,
+        taken: [], roofs: [], fenced: [[], []], tv: [],
+    }
+}
+
+fn World.open(mut w: World) { w.mark = w.mesh.i.len().to_u32() }
+/// Closes the stretch of mesh begun by `open` and measures it.
+fn World.close(mut w: World, near: bool) {
+    let to = w.mesh.i.len().to_u32()
+    if to == w.mark { return }
+    let lo = v3(1.0e9, 1.0e9, 1.0e9)
+    let hi = v3(-1.0e9, -1.0e9, -1.0e9)
+    let a = w.mesh.i[w.mark.to_u64()]
+    for k in w.mark..to { if w.mesh.i[k.to_u64()] < a { a = w.mesh.i[k.to_u64()] } }
+    let q = a.to_u64() * 8
+    while q < w.mesh.v.len() {
+        let p = v3(f32.from_bits(w.mesh.v[q]), f32.from_bits(w.mesh.v[q + 1]), f32.from_bits(w.mesh.v[q + 2]))
+        lo = v3(fmin(lo.x, p.x), fmin(lo.y, p.y), fmin(lo.z, p.z))
+        hi = v3(fmax(hi.x, p.x), fmax(hi.y, p.y), fmax(hi.z, p.z))
+        q += 8
+    }
+    w.chunks.push(Chunk { first: w.mark, count: to - w.mark, lo, hi, near })
+    w.mark = to
+}
+fn World.light(mut w: World, p: V3, col: V3, r: f32) { w.lights.push(Light { p, c: col, r }) }
+fn World.prop(mut w: World, kind: u32, p: V3, yaw: f32, s: f32, v: f32) { w.props.push(Prop { kind, p, yaw, s, v }) }
+
+pub fn World.ground_at(w: World, x: f32, z: f32) -> f32 {
+    if w.gn == 0 { return 0.0 }
+    let m = (w.gn - 2).to_f32()
+    let u = clampf((x - w.gx) / w.gc, 0.0, m)
+    let v = clampf((z - w.gz) / w.gc, 0.0, m)
+    let i = u.to_u64()
+    let j = v.to_u64()
+    let fu = u - i.to_f32()
+    let fv = v - j.to_f32()
+    let k = j * w.gn + i
+    mix(mix(w.land[k], w.land[k + 1], fu), mix(w.land[k + w.gn], w.land[k + w.gn + 1], fu), fv)
+}
+/// Distance from a point to the nearest barrier; negative on the circuit itself.
+pub fn World.gap_at(w: World, x: f32, z: f32) -> f32 {
+    if w.gn == 0 { return 0.0 }
+    let m = (w.gn - 2).to_f32()
+    let u = clampf((x - w.gx) / w.gc, 0.0, m)
+    let v = clampf((z - w.gz) / w.gc, 0.0, m)
+    let i = u.to_u64()
+    let j = v.to_u64()
+    let fu = u - i.to_f32()
+    let fv = v - j.to_f32()
+    let k = j * w.gn + i
+    mix(mix(w.near[k], w.near[k + 1], fu), mix(w.near[k + w.gn], w.near[k + w.gn + 1], fu), fv)
+}
+fn World.free(w: World, x: f32, z: f32, r: f32) -> bool {
+    if w.gap_at(x, z) < r { return false }
+    for q in w.taken { if sq(q.0 - x) + sq(q.1 - z) < sq(q.2 + r) { return false } }
+    true
+}
+/// Roof heights feed the light field's shadows.
+fn World.solid(mut w: World, p: V3, yaw: f32, wide: f32, deep: f32, top: f32) {
+    if w.roofs.len() == 0 { return }
+    let c = cosf(yaw)
+    let s = sinf(yaw)
+    let nx = (wide / 4.0).to_u32() + 1
+    let nz = (deep / 4.0).to_u32() + 1
+    for j in 0..nz + 1 {
+        for i in 0..nx + 1 {
+            let x = (i.to_f32() / nx.to_f32() - 0.5) * wide
+            let z = (j.to_f32() / nz.to_f32() - 0.5) * deep
+            let q = w.roof_cell(p.x + x * c + z * s, p.z - x * s + z * c)
+            if q < w.roofs.len() { w.roofs[q] = fmax(w.roofs[q], top) }
+        }
+    }
+}
+const RC: f32 = 5.0
+const RN: u64 = 440
+fn World.roof_cell(w: World, x: f32, z: f32) -> u64 {
+    let i = (x - w.gx) / RC
+    let j = (z - w.gz) / RC
+    if i < 0.0 || j < 0.0 || i >= 440.0 || j >= 440.0 { return RN * RN }
+    j.to_u64() * RN + i.to_u64()
+}
+pub fn World.height_at(w: World, x: f32, z: f32) -> f32 {
+    if w.roofs.len() == 0 { return 0.0 }
+    let q = w.roof_cell(x, z)
+    if q < w.roofs.len() { w.roofs[q] } else { 0.0 }
+}
+
+pub fn World.build(mut w: World, t: Track) {
+    let ven = venue(t.id)
+    w.mesh = Mesh.new()
+    w.chunks = []
+    w.props = []
+    w.plots = []
+    w.lights = []
+    w.taken = []
+    w.tv = []
+    w.mark = 0
+    w.rng = Rng { s: 7717 + t.id * 911 }
+    w.fenced = [Vec.filled<bool>(t.p.len(), ven.street), Vec.filled<bool>(t.p.len(), ven.street)]
+    w.survey(t, ven)
+    w.roofs = if ven.hour > 19.0 { Vec.filled<f32>(RN * RN, 0.0) } else { [] }
+    w.pits(t)
+    w.grandstands(t, ven)
+    w.gantry(t)
+    w.bridges(t, ven)
+    w.trackside(t, ven)
+    w.settle(t, ven)
+    w.road(t, ven)
+    w.barriers(t, ven)
+    w.terrain(t, ven)
+    w.sort_props()
+}
+
+/// Lays out the land: it meets the track where the track is, and goes its own way further off.
+fn World.survey(mut w: World, t: Track, ven: Venue) {
+    let lo = v3(1.0e9, 0.0, 1.0e9)
+    let hi = v3(-1.0e9, 0.0, -1.0e9)
+    for p in t.p {
+        lo = v3(fmin(lo.x, p.x), 0.0, fmin(lo.z, p.z))
+        hi = v3(fmax(hi.x, p.x), 0.0, fmax(hi.z, p.z))
+    }
+    let pad: f32 = 420.0
+    let span = fmax(hi.x - lo.x, hi.z - lo.z) + pad * 2.0
+    w.gc = if t.id == 0 { 8.0 } else { 12.0 }
+    w.gn = (span / w.gc).to_u64() + 2
+    w.gx = (lo.x + hi.x - span) * 0.5
+    w.gz = (lo.z + hi.z - span) * 0.5
+    let n = t.p.len()
+    // Where the shore runs, row by row: the furthest the track reaches, plus a quay.
+    let coast: Vec<f32> = []
+    let sea = t.id == B_BASTION || t.id == O_OBSIDIAN
+    let sg: f32 = if t.id == B_BASTION { 1.0 } else { -1.0 }
+    if sea {
+        for j in 0..w.gn {
+            let z = w.gz + j.to_f32() * w.gc
+            let far: f32 = -9999.0
+            for i in 0..n { if absf(t.p[i].z - z) < 70.0 { far = fmax(far, t.p[i].x * sg) } }
+            // Beyond the ends of the track the land draws back into a bay.
+            if far < -9000.0 { far = if t.id == B_BASTION && z < lo.z { hi.x * 0.75 } else { (lo.x + hi.x) * 0.5 * sg - 60.0 } }
+            coast.push(far + (if t.id == B_BASTION { 24.0f32 } else { 44.0f32 }))
+        }
+        coast = ease_open(coast, 5.0)
+    }
+    w.land = Vec.with_capacity(w.gn * w.gn)
+    w.near = Vec.with_capacity(w.gn * w.gn)
+    for j in 0..w.gn {
+        let z = w.gz + j.to_f32() * w.gc
+        for i in 0..w.gn {
+            let x = w.gx + i.to_f32() * w.gc
+            let sum: f32 = 0.0
+            let ws: f32 = 0.0
+            let bd: f32 = 1.0e12
+            let bi: u64 = 0
+            let k: u64 = 0
+            while k < n {
+                let d2 = sq(t.p[k].x - x) + sq(t.p[k].z - z) + 16.0
+                let e = 1.0 / (d2 * d2)
+                sum += e * t.p[k].y
+                ws += e
+                if d2 < bd {
+                    bd = d2
+                    bi = k
+                }
+                k += 5
+            }
+            // Refine around the winner for an honest distance.
+            for q in 0..9u64 {
+                let c = (bi + n + q - 4) % n
+                let d2 = sq(t.p[c].x - x) + sq(t.p[c].z - z)
+                if d2 < bd {
+                    bd = d2
+                    bi = c
+                }
+            }
+            let d = bd.sqrt()
+            let r = v3(x, 0.0, z).sub(t.p[bi])
+            let side: u64 = if r.x * t.n[bi].x + r.z * t.n[bi].z >= 0.0 { 0 } else { 1 }
+            let gap = d - t.wall[side][bi]
+            let y = sum / ws - 0.9 - sat(gap / 10.0) * 0.5
+            let u = x * 0.001 + 3.0
+            let v = z * 0.001 + 5.0
+            let roll = fbm(fract(u * 0.25), fract(v * 0.25), 4, 5, 900 + t.id) - 0.5
+            let big = fbm(fract(u * 0.125), fract(v * 0.125), 3, 4, 950 + t.id)
+            let off = smooth(8.0, 240.0, gap)
+            if t.id == B_BASTION {
+                // Terraced slopes climb away from the water; the quay stays level.
+                let inland = coast[j] - x
+                y += off * (smooth(150.0, 800.0, inland) * (70.0 + 150.0 * big) + roll * 26.0 * smooth(200.0, 500.0, inland))
+            } else if t.id == L_LIONHEART {
+                y += off * roll * 16.0
+            } else if t.id == O_OLDWOOD {
+                y += off * (roll * 58.0 + (big - 0.42) * 70.0)
+            } else if t.id == D_DOMINION {
+                y += off * (roll * 9.0 - 1.0)
+            } else {
+                y = -0.12
+            }
+            if sea {
+                let out = x * sg - coast[j]
+                y = mix(y, -9.0, smooth(-3.0, 3.0, out))
+            }
+            w.land.push(y)
+            w.near.push(gap)
+        }
+    }
+}
+fn ease_open(x: Vec<f32>, r: f32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let n = x.len()
+    let m = r.to_u64()
+    for i in 0..n {
+        let s: f32 = 0.0
+        for k in 0..m * 2 + 1 {
+            let q = if i + k < m { 0u64 } else { i + k - m }
+            s += x[if q >= n { n - 1 } else { q }]
+        }
+        out.push(s / (m * 2 + 1).to_f32())
+    }
+    out
+}
+
+/// A point beside the track, on the ground there.
+pub fn Track.beside(t: Track, i: u64, lat: f32) -> V3 {
+    let n = t.p.len()
+    let k = i % n
+    let s: u64 = if lat >= 0.0 { 0 } else { 1 }
+    let p = t.p[k].mad(t.n[k], lat)
+    v3(p.x, t.p[k].y + cross_height(t.bank[k], t.half[k], t.kerb[s][k], lat), p.z)
+}
+
+/// The road, its kerbs and everything up to the barriers are one ribbon; the shader finds the edges.
+fn World.road(mut w: World, t: Track, ven: Venue) {
+    let n = t.p.len()
+    let step: u64 = 24
+    let a: u64 = 0
+    while a < n {
+        let b = if a + step + 8 > n { n } else { a + step }
+        w.open()
+        for s in 0..2 {
+            let sg: f32 = if s == 0 { 1.0 } else { -1.0 }
+            let base: u32 = 0
+            for i in a..b + 1 {
+                let k = i % n
+                let half = t.half[k]
+                let wall = t.wall[s][k]
+                let run = wall - half
+                let kb = t.kerb[s][k]
+                let brake = fmax(t.v[k] - t.v[(k + 2) % n], 0.0) / fmax(t.ds * 2.0, 0.1) * t.v[k] / 45.0
+                let e: [f32; 8] = [-half, 0.0, 1.1, 1.36, 1.5, 1.5 + (run - 1.5) * 0.34, 1.5 + (run - 1.5) * 0.67, run]
+                if run < 1.7 {
+                    e[3] = fmin(1.36, run - 0.03)
+                    e[4] = run - 0.02
+                    e[5] = run - 0.01
+                    e[6] = run - 0.005
+                }
+                let flags: u32 = (if t.tarmac[s][k] > 0.5 { 1u32 } else { 0u32 }) | (if ven.street { 2u32 } else { 0u32 }) | (t.id << 4)
+                w.mesh.set(mat4b(M_ROAD, flags, (half * 20.0 + 0.5).to_u32(), if s == 0 { 1 } else { 0 }), rgba(t.line[k] / half * 0.5 + 0.5, sat(brake), kb, t.gravel[s][k]))
+                let fwd = v3(t.d[k].x, t.grade[k], t.d[k].z).norm()
+                for c in 0..8 {
+                    let lat = (half + e[c]) * sg
+                    let p = t.beside(k, lat)
+                    let y1 = cross_height(t.bank[k], half, 0.0, lat + 0.3)
+                    let y0 = cross_height(t.bank[k], half, 0.0, lat - 0.3)
+                    let across = v3(t.n[k].x, (y1 - y0) / 0.6, t.n[k].z)
+                    let nn = fwd.cross(across).norm()
+                    let u = if e[c] <= 0.0 { 1.0 + e[c] / half } else { 1.0 + e[c] * 0.1 }
+                    let id = w.mesh.vert(p, nn, u * sg, i.to_f32() * t.ds)
+                    if i == a && c == 0 { base = id }
+                }
+            }
+            for i in 0u32..(b - a).to_u32() {
+                for c in 0u32..7 {
+                    let q = base + i * 8 + c
+                    if s == 0 {
+                        w.mesh.tri(q, q + 8, q + 9)
+                        w.mesh.tri(q, q + 9, q + 1)
+                    } else {
+                        w.mesh.tri(q, q + 9, q + 8)
+                        w.mesh.tri(q, q + 1, q + 9)
+                    }
+                }
+            }
+        }
+        w.close(true)
+        a = b
+    }
+}
+
+/// Lathes a cross-section along one side of the track between two samples. Points are (outward, up).
+fn World.along(mut w: World, t: Track, a: u64, b: u64, s: u64, prof: [(f32, f32)], mat: u32, tint: u32) {
+    let n = t.p.len()
+    let sg: f32 = if s == 0 { 1.0 } else { -1.0 }
+    w.mesh.set(mat, tint)
+    let run: f32 = 0.0
+    for c in 1..prof.len() {
+        let p0 = prof[c - 1]
+        let p1 = prof[c]
+        let seg = (sq(p1.0 - p0.0) + sq(p1.1 - p0.1)).sqrt()
+        let base = w.mesh.count()
+        for i in a..b + 1 {
+            let k = i % n
+            let o = t.beside(k, sg * t.wall[s][k])
+            let out = t.n[k].scale(sg)
+            // Outward normal of the profile's right-hand side, which faces the road for a rising wall.
+            let nn = out.scale(-(p1.1 - p0.1)).add(v3(0.0, p1.0 - p0.0, 0.0)).scale(1.0 / fmax(seg, 0.0001))
+            let along = i.to_f32() * t.ds * -sg
+            let _ = w.mesh.vert(o.mad(out, p0.0).add(v3(0.0, p0.1, 0.0)), nn, along, if absf(p1.1 - p0.1) > 0.01 { p0.1 } else { 0.0 })
+            let _ = w.mesh.vert(o.mad(out, p1.0).add(v3(0.0, p1.1, 0.0)), nn, along, if absf(p1.1 - p0.1) > 0.01 { p1.1 } else { seg })
+        }
+        for i in 0u32..(b - a).to_u32() {
+            let q = base + i * 2
+            if s == 0 {
+                w.mesh.tri(q, q + 2, q + 3)
+                w.mesh.tri(q, q + 3, q + 1)
+            } else {
+                w.mesh.tri(q, q + 3, q + 2)
+                w.mesh.tri(q, q + 1, q + 3)
+            }
+        }
+        run += seg
+    }
+}
+
+fn World.barriers(mut w: World, t: Track, ven: Venue) {
+    let n = t.p.len()
+    let a: u64 = 0
+    while a < n {
+        let b = if a + 24 + 8 > n { n } else { a + 24 }
+        w.open()
+        for s in 0..2u64 {
+            let sg: f32 = if s == 0 { 1.0 } else { -1.0 }
+            // Kinds change along the way: steel rail, painted wall, or stacked blocks where cars arrive fast.
+            let i = a
+            while i < b {
+                let kind = w.wall_kind(t, ven, i, s)
+                let fence = w.fenced[s][i % n]
+                let j = i + 1
+                while j < b && w.wall_kind(t, ven, j, s) == kind && w.fenced[s][j % n] == fence { j += 1 }
+                if kind == 1 {
+                    w.along(t, i, j, s, [(0.0, -0.3), (0.0, 1.02), (0.34, 1.02), (0.34, -1.2)], mat4b(M_WALL, 1, 0, 0), 0xffffffff)
+                } else if kind == 2 {
+                    w.along(t, i, j, s, [(-0.95, -0.2), (-0.95, 1.12), (0.05, 1.12), (0.05, -1.2)], mat4b(M_WALL, 2, 0, 0), 0xffffffff)
+                } else if kind == 0 {
+                    w.along(t, i, j, s, [(0.0, 0.10), (0.055, 0.18), (0.055, 0.24), (0.0, 0.32), (0.0, 0.36), (0.055, 0.44), (0.055, 0.50), (0.0, 0.58), (0.0, 0.62), (0.055, 0.70), (0.055, 0.76), (0.0, 0.84), (0.09, 0.84), (0.09, 0.10)], mat4b(M_WALL, 0, 0, 0), 0xffffffff)
+                }
+                if fence && kind < 3 {
+                    w.along(t, i, j, s, [(0.24, 0.95), (0.24, 3.3), (-0.25, 3.75)], mat4b(M_FENCE, 0, 0, 0), 0xffffffff)
+                }
+                i = j
+            }
+            // Posts.
+            i = a
+            while i < b {
+                let k = i % n
+                let kind = w.wall_kind(t, ven, i, s)
+                if kind < 3 && (w.fenced[s][k] || kind == 0) {
+                    let o = t.beside(k, sg * (t.wall[s][k] + (if kind == 0 { 0.17f32 } else { 0.30f32 })))
+                    let yaw = atan2f(t.d[k].x, t.d[k].z)
+                    w.mesh.tex(L_METAL, 12, 0xff8c8c90)
+                    w.mesh.obox(o.add(v3(0.0, -1.0, 0.0)), yaw, 0.09, if w.fenced[s][k] { 4.35 } else { 1.80 }, 0.09, 55)
+                    if w.fenced[s][k] {
+                        let top = o.add(v3(0.0, 3.32, 0.0))
+                        w.mesh.tube(top, top.mad(t.n[k], -sg * 0.5).add(v3(0.0, 0.45, 0.0)), 0.035, 0.03, 4, false)
+                    }
+                }
+                i += if w.fenced[s][k] { 2 } else { 1 }
+            }
+        }
+        w.close(true)
+        a = b
+    }
+}
+/// 0 steel rail, 1 concrete, 2 blocks, 3 nothing (the pit building stands there).
+fn World.wall_kind(w: World, t: Track, ven: Venue, i: u64, s: u64) -> u32 {
+    let k = i % t.p.len()
+    let m = t.along_line(k)
+    if s == t.pit && m > -PIT_IN && m < PIT_OUT { return 3 }
+    if t.gravel[s][k] > 0.8 || t.tarmac[s][k] > 0.8 && !ven.street { return 2 }
+    if ven.street {
+        let ahead: f32 = 0.0
+        for q in 0..6u64 { ahead = fmax(ahead, -(t.k[(k + t.p.len() - q * 2) % t.p.len()]) * (if s == 0 { 1.0f32 } else { -1.0f32 })) }
+        return if ahead > 1.0 / 55.0 { 2 } else { 1 }
+    }
+    if w.fenced[s][k] || absf(m) < 330.0 { 1 } else { 0 }
+}
+
+/// Grass, floor of the wood, quay or sea bed, with the parts under the circuit left out.
+fn World.terrain(mut w: World, t: Track, ven: Venue) {
+    // An apron joins each barrier to the land behind it.
+    let n = t.p.len()
+    let kind: u32 = match t.id { 0 => 2, 1 => 0, 2 => 3, 3 => 1, _ => 0 }
+    let a: u64 = 0
+    while a < n {
+        let b = if a + 24 + 8 > n { n } else { a + 24 }
+        w.open()
+        for s in 0..2 {
+            let sg: f32 = if s == 0 { 1.0 } else { -1.0 }
+            w.mesh.set(mat4b(M_LAND, kind, t.id, 1), 0xffffffff)
+            let base = w.mesh.count()
+            for i in a..b + 1 {
+                let k = i % n
+                let wall = t.wall[s][k]
+                // Tight inside corners leave no room to spread.
+                let room = if t.k[k] * sg > 0.001 { fmin(16.0, fmax(0.86 / (t.k[k] * sg) - wall, 0.4)) } else { 16.0f32 }
+                let o = t.beside(k, sg * (wall - 0.15))
+                for c in 0..4 {
+                    let e = room * [0.0f32, 0.12, 0.5, 1.0][c]
+                    let p = o.mad(t.n[k], sg * e)
+                    let g = fmin(w.ground_at(p.x, p.z), p.y + 2.0) - 0.05
+                    let y = if c == 0 { p.y - 0.04 } else { mix(p.y - 0.06, g, smooth(0.0, 0.9, e / 16.0)) }
+                    let _ = w.mesh.vert(v3(p.x, y, p.z), v3(0.0, 1.0, 0.0), 0.0, 0.0)
+                }
+            }
+            for i in 0u32..(b - a).to_u32() {
+                for c in 0u32..3 {
+                    let q = base + i * 4 + c
+                    if s == 0 {
+                        w.mesh.tri(q, q + 4, q + 5)
+                        w.mesh.tri(q, q + 5, q + 1)
+                    } else {
+                        w.mesh.tri(q, q + 5, q + 4)
+                        w.mesh.tri(q, q + 1, q + 5)
+                    }
+                }
+            }
+        }
+        w.close(true)
+        a = b
+    }
+    let g = w.gn
+    let size: u64 = 16
+    let bj: u64 = 0
+    while bj + 1 < g {
+        let bi: u64 = 0
+        while bi + 1 < g {
+            w.open()
+            w.mesh.set(mat4b(M_LAND, kind, t.id, 0), 0xffffffff)
+            let j1 = if bj + size < g { bj + size } else { g - 1 }
+            let i1 = if bi + size < g { bi + size } else { g - 1 }
+            let base = w.mesh.count()
+            let row = (i1 - bi + 1).to_u32()
+            for j in bj..j1 + 1 {
+                for i in bi..i1 + 1 {
+                    let k = j * g + i
+                    let l = w.land[if i > 0 { k - 1 } else { k }]
+                    let r = w.land[if i + 1 < g { k + 1 } else { k }]
+                    let u = w.land[if j > 0 { k - g } else { k }]
+                    let d = w.land[if j + 1 < g { k + g } else { k }]
+                    let nn = v3((l - r) / (2.0 * w.gc), 1.0, (u - d) / (2.0 * w.gc)).norm()
+                    let _ = w.mesh.vert(v3(w.gx + i.to_f32() * w.gc, w.land[k], w.gz + j.to_f32() * w.gc), nn, w.near[k], 0.0)
+                }
+            }
+            for j in bj..j1 {
+                for i in bi..i1 {
+                    let k = j * g + i
+                    let far = fmax(fmax(w.near[k], w.near[k + 1]), fmax(w.near[k + g], w.near[k + g + 1]))
+                    let top = fmax(fmax(w.land[k], w.land[k + 1]), fmax(w.land[k + g], w.land[k + g + 1]))
+                    if far > 0.0 && top > -8.5 {
+                        let q = base + (j - bj).to_u32() * row + (i - bi).to_u32()
+                        w.mesh.tri(q, q + row, q + row + 1)
+                        w.mesh.tri(q, q + row + 1, q + 1)
+                    }
+                }
+            }
+            w.close(false)
+            bi += size
+        }
+        bj += size
+    }
+    if t.id == B_BASTION || t.id == O_OBSIDIAN {
+        w.open()
+        w.mesh.set(mat4b(M_SEA, 0, 0, 0), 0xffffffff)
+        let y: f32 = if t.id == B_BASTION { 0.0 } else { -1.1 }
+        let cx = w.gx + g.to_f32() * w.gc * 0.5
+        let cz = w.gz + g.to_f32() * w.gc * 0.5
+        for j in 0..10 {
+            for i in 0..10 {
+                let x0 = cx + (i.to_f32() - 5.0) * 560.0
+                let z0 = cz + (j.to_f32() - 5.0) * 560.0
+                // Only where there is water to see: seaward of the middle.
+                if (x0 + 560.0 - cx) * (if t.id == B_BASTION { 1.0f32 } else { -1.0f32 }) > -700.0 {
+                    w.mesh.quad(v3(x0, y, z0 + 560.0), v3(x0 + 560.0, y, z0 + 560.0), v3(x0 + 560.0, y, z0), v3(x0, y, z0))
+                }
+            }
+        }
+        w.close(false)
+    }
+}
+
+/// Sorts props into plots so that whole groups can be skipped.
+fn World.sort_props(mut w: World) {
+    let cell: f32 = 90.0
+    let m = (w.gn.to_f32() * w.gc / cell).to_u64() + 1
+    let head: Vec<u32> = Vec.filled<u32>(m * m, 0xffffffff)
+    let next: Vec<u32> = []
+    for i in 0..w.props.len() {
+        let x = clampf((w.props[i].p.x - w.gx) / cell, 0.0, (m - 1).to_f32()).to_u64()
+        let z = clampf((w.props[i].p.z - w.gz) / cell, 0.0, (m - 1).to_f32()).to_u64()
+        next.push(head[z * m + x])
+        head[z * m + x] = i.to_u32()
+    }
+    let out: Vec<Prop> = Vec.with_capacity(w.props.len())
+    for c in 0..m * m {
+        if head[c] != 0xffffffff {
+            let p0 = out.len().to_u32()
+            let lo = v3(1.0e9, 1.0e9, 1.0e9)
+            let hi = v3(-1.0e9, -1.0e9, -1.0e9)
+            let q = head[c]
+            while q != 0xffffffff {
+                let p = w.props[q.to_u64()]
+                let r = GIRTH[p.kind.to_u64()] * p.s
+                lo = v3(fmin(lo.x, p.p.x - r), fmin(lo.y, p.p.y - 1.0), fmin(lo.z, p.p.z - r))
+                hi = v3(fmax(hi.x, p.p.x + r), fmax(hi.y, p.p.y + r * 2.0), fmax(hi.z, p.p.z + r))
+                out.push(p)
+                q = next[q.to_u64()]
+            }
+            w.plots.push(Plot { lo, hi, p0, p1: out.len().to_u32() })
+        }
+    }
+    w.props = move out
+}

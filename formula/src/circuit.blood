@@ -1,0 +1,635 @@
+/// The five circuits. Seen from above their outlines spell B-L-O-O-D; driven, each is made of corners
+/// borrowed from the great ones. A circuit is a ring of corner points with radii and heights: this file
+/// turns them into a road with camber, run-off, a racing line and the speed every metre can be taken at.
+namespace formula
+
+pub const N_TRACKS: u32 = 5
+
+pub const B_BASTION: u32 = 0
+pub const L_LIONHEART: u32 = 1
+pub const O_OBSIDIAN: u32 = 2
+pub const O_OLDWOOD: u32 = 3
+pub const D_DOMINION: u32 = 4
+
+@derive(Copy)
+pub struct Venue {
+    pub want: f32, pub sx: f32, pub sy: f32, pub half: f32, pub street: bool, pub flat: bool,
+    pub hour: f32, pub cloud: f32, pub wet: f32, pub rain: f32, pub laps: i32, pub haze: f32,
+}
+
+pub fn venue(id: u32) -> Venue {
+    match id {
+        0 => Venue { want: 3650.0, sx: 0.0, sy: 330.0, half: 5.6, street: true, flat: false, hour: 15.1, cloud: 0.12, wet: 0.0, rain: 0.0, laps: 5, haze: 0.8 }
+        1 => Venue { want: 5800.0, sx: 0.0, sy: 620.0, half: 6.8, street: false, flat: false, hour: 16.9, cloud: 0.22, wet: 0.0, rain: 0.0, laps: 4, haze: 1.5 }
+        2 => Venue { want: 4950.0, sx: 1010.0, sy: 480.0, half: 6.6, street: true, flat: true, hour: 21.4, cloud: 0.35, wet: 0.55, rain: 0.0, laps: 4, haze: 1.0 }
+        3 => Venue { want: 6900.0, sx: -148.0, sy: 640.0, half: 6.6, street: false, flat: false, hour: 9.6, cloud: 0.80, wet: 0.85, rain: 0.45, laps: 3, haze: 3.0 }
+        _ => Venue { want: 5600.0, sx: 0.0, sy: 520.0, half: 7.2, street: false, flat: false, hour: 13.4, cloud: 0.42, wet: 0.0, rain: 0.0, laps: 4, haze: 0.9 }
+    }
+}
+pub fn track_name(id: u32) -> str {
+    match id { 0 => "BASTION", 1 => "LIONHEART", 2 => "OBSIDIAN BAY", 3 => "OLDWOOD", _ => "DOMINION" }
+}
+pub fn track_line(id: u32) -> str {
+    match id { 0 => "HARBOUR STREETS", 1 => "ROYAL PARK", 2 => "CITY NIGHT RACE", 3 => "FOREST IN THE RAIN", _ => "OLD AERODROME" }
+}
+pub fn track_note(id: u32) -> str {
+    match id {
+        0 => "WALLS ON BOTH SIDES. ONE LINE. NO SECOND CHANCES."
+        1 => "FLAT OUT FOR A MINUTE, THEN BRAKE AT THE HUNDRED BOARD."
+        2 => "NINETEEN CORNERS UNDER TWO THOUSAND LAMPS."
+        3 => "SIXTY METRES UP THE HILL, BLIND OVER THE TOP, IN THE WET."
+        _ => "SWEEPERS TAKEN AT THREE HUNDRED. HOLD YOUR BREATH."
+    }
+}
+
+/// Corner points: east, north, radius, height.
+fn corners(id: u32) -> Vec<[f32; 4]> {
+    match id {
+        0 => [
+            [0.0, 935.0, 24.0, 9.0], [165.0, 955.0, 130.0, 19.0], [330.0, 1015.0, 120.0, 31.0], [492.0, 1000.0, 46.0, 40.0], [592.0, 872.0, 50.0, 42.0], [560.0, 742.0, 30.0, 35.0],
+            [430.0, 700.0, 60.0, 30.0], [268.0, 640.0, 12.5, 22.0], [268.0, 610.0, 12.5, 21.0], [420.0, 592.0, 45.0, 14.0], [560.0, 622.0, 60.0, 9.0], [715.0, 560.0, 42.0, 5.0],
+            [775.0, 330.0, 230.0, 3.5], [715.0, 110.0, 120.0, 3.5], [560.0, 28.0, 18.0, 3.0], [528.0, 62.0, 18.0, 3.0], [400.0, 66.0, 44.0, 3.0], [330.0, -22.0, 46.0, 3.0],
+            [222.0, -22.0, 26.0, 3.0], [196.0, 8.0, 26.0, 3.0], [104.0, 8.0, 40.0, 3.0], [62.0, -62.0, 15.0, 3.0], [0.0, -62.0, 19.0, 3.5],
+        ]
+        1 => [
+            [0.0, 1500.0, 17.0, 6.0], [46.0, 1526.0, 20.0, 6.0], [58.0, 1930.0, 170.0, 9.0], [420.0, 1950.0, 88.0, 12.0], [452.0, 1330.0, 95.0, 8.0], [525.0, 1240.0, 80.0, 7.0],
+            [452.0, 1150.0, 140.0, 6.0], [445.0, 560.0, 100.0, 2.0], [980.0, 545.0, 34.0, 1.0], [1010.0, 590.0, 38.0, 1.0], [1370.0, 575.0, 76.0, 3.0], [1400.0, 60.0, 135.0, 4.0],
+            [720.0, 45.0, 300.0, 3.0], [300.0, 20.0, 300.0, 4.0], [0.0, 30.0, 140.0, 5.0],
+        ]
+        2 => [
+            [1015.0, 830.0, 46.0, 0.0], [948.0, 880.0, 40.0, 0.0], [985.0, 1060.0, 30.0, 0.0], [700.0, 1215.0, 30.0, 0.0], [655.0, 1130.0, 24.0, 0.0], [420.0, 1255.0, 60.0, 0.0],
+            [200.0, 1190.0, 34.0, 0.0], [215.0, 1085.0, 24.0, 0.0], [20.0, 985.0, 32.0, 0.0], [-60.0, 700.0, 150.0, 0.0], [-140.0, 640.0, 14.0, 0.0], [-110.0, 600.0, 14.0, 0.0],
+            [-55.0, 560.0, 26.0, 0.0], [-25.0, 240.0, 60.0, 0.0], [150.0, 160.0, 26.0, 0.0], [130.0, 40.0, 24.0, 0.0], [420.0, -70.0, 34.0, 0.0], [500.0, 40.0, 30.0, 0.0],
+            [700.0, -20.0, 60.0, 0.0], [930.0, 130.0, 110.0, 0.0],
+        ]
+        3 => [
+            [-205.0, 830.0, 17.0, 46.0], [-140.0, 890.0, 24.0, 42.0], [60.0, 1080.0, 110.0, 10.0], [100.0, 1230.0, 150.0, 22.0], [210.0, 1330.0, 230.0, 46.0], [860.0, 1500.0, 66.0, 66.0],
+            [940.0, 1430.0, 66.0, 66.0], [1040.0, 1440.0, 80.0, 62.0], [1290.0, 1180.0, 48.0, 40.0], [1190.0, 1080.0, 52.0, 36.0], [1230.0, 960.0, 90.0, 30.0], [1420.0, 800.0, 140.0, 10.0],
+            [1400.0, 520.0, 150.0, 2.0], [1200.0, 420.0, 95.0, -3.0], [1190.0, 290.0, 105.0, -6.0], [960.0, 180.0, 100.0, -10.0], [560.0, -20.0, 280.0, -8.0], [230.0, 60.0, 430.0, 8.0],
+            [-20.0, 280.0, 360.0, 24.0], [-30.0, 420.0, 16.0, 42.0], [-85.0, 430.0, 17.0, 43.0],
+        ]
+        _ => [
+            [0.0, 1330.0, 72.0, 16.0], [240.0, 1370.0, 190.0, 20.0], [420.0, 1300.0, 180.0, 20.0], [560.0, 1335.0, 130.0, 22.0], [700.0, 1230.0, 115.0, 27.0], [840.0, 1190.0, 118.0, 32.0],
+            [900.0, 1010.0, 120.0, 37.0], [1080.0, 930.0, 28.0, 38.0], [1090.0, 860.0, 28.0, 37.0], [1010.0, 700.0, 190.0, 30.0], [1090.0, 480.0, 160.0, 22.0], [960.0, 250.0, 90.0, 14.0],
+            [860.0, 240.0, 70.0, 13.0], [720.0, 60.0, 90.0, 8.0], [420.0, 10.0, 150.0, 5.0], [160.0, 20.0, 18.0, 4.0], [130.0, -20.0, 19.0, 4.0], [0.0, -20.0, 80.0, 4.0],
+        ]
+    }
+}
+
+// What lies beyond the white line.
+pub const G_GRASS: u32 = 0
+pub const G_GRAVEL: u32 = 1
+pub const G_TARMAC: u32 = 2
+pub const G_ROAD: u32 = 3
+pub const G_KERB: u32 = 4
+
+pub struct Track {
+    pub id: u32
+    pub ds: f32
+    pub len: f32
+    /// Centre of the road, forward and left (both level), one entry every `ds` metres.
+    pub p: Vec<V3>
+    pub d: Vec<V3>
+    pub n: Vec<V3>
+    /// Curvature, positive to the left; camber, positive when the left side is higher; slope and its change.
+    pub k: Vec<f32>
+    pub bank: Vec<f32>
+    pub grade: Vec<f32>
+    pub crest: Vec<f32>
+    pub half: Vec<f32>
+    /// Distance from the centre to the barrier, and the ground in between: 0 grass .. 1 gravel, tarmac separately.
+    pub wall: [Vec<f32>; 2]
+    pub gravel: [Vec<f32>; 2]
+    pub tarmac: [Vec<f32>; 2]
+    pub kerb: [Vec<f32>; 2]
+    /// Which side the pits are on: 0 left, 1 right.
+    pub pit: u64
+    pub line: Vec<f32>
+    pub v: Vec<f32>
+    pub apex: Vec<u64>
+    pub drs: Vec<(u64, u64)>
+    pub lap: f32
+}
+
+/// The pits, in metres from the start line and out from the white line.
+pub const PIT_IN: f32 = 175.0
+pub const PIT_OUT: f32 = 165.0
+pub const PIT_WALL: f32 = 3.0
+pub const PIT_LANE: f32 = 7.4
+pub const PIT_BOX: f32 = 12.0
+pub const PIT_FRONT: f32 = 17.0
+
+/// Metres past the start line, negative before it.
+pub fn Track.along_line(t: Track, i: u64) -> f32 {
+    let s = (i % t.p.len()).to_f32() * t.ds
+    if s > t.len * 0.5 { s - t.len } else { s }
+}
+
+pub fn Track.none() -> Track {
+    Track {
+        id: 999, ds: 2.5, len: 1.0, p: [], d: [], n: [], k: [], bank: [], grade: [], crest: [], half: [], wall: [[], []], gravel: [[], []], tarmac: [[], []], kerb: [[], []],
+        pit: 1, line: [], v: [], apex: [], drs: [], lap: 0.0,
+    }
+}
+
+fn left_of(d: V3) -> V3 { v3(d.z, 0.0, -d.x) }
+
+/// The outline with its corners rounded, and where along it each corner's middle lies.
+fn rounded(c: Vec<[f32; 4]>, scale: f32) -> (Vec<V3>, Vec<f32>) {
+    let n = c.len()
+    let out: Vec<V3> = []
+    let mid: Vec<f32> = []
+    let run: f32 = 0.0
+    for i in 0..n {
+        let a = c[(i + n - 1) % n]
+        let b = c[i]
+        let e = c[(i + 1) % n]
+        let q = v3(b[0] * scale, 0.0, -b[1] * scale)
+        let u = q.sub(v3(a[0] * scale, 0.0, -a[1] * scale))
+        let w = v3(e[0] * scale, 0.0, -e[1] * scale).sub(q)
+        let lu = u.length()
+        let lw = w.length()
+        u = u.scale(1.0 / lu)
+        w = w.scale(1.0 / lw)
+        let side = left_of(u)
+        let turn = atan2f(w.dot(side), w.dot(u))
+        let h = std.f32.tan(absf(turn) * 0.5)
+        let r = fmin(b[2], fmin(lu, lw) * 0.5 / fmax(h, 0.001))
+        let s = q.mad(u, -r * h)
+        let m = fmax(absf(turn) * r / 1.2, 5.0).to_u32()
+        for k in 0..m + 1 {
+            let g = absf(turn) * k.to_f32() / m.to_f32()
+            let x = s.mad(u, r * sinf(g)).mad(side, signf(turn) * r * (1.0 - cosf(g)))
+            if out.len() > 0 { run += x.sub(out[out.len() - 1]).length() }
+            out.push(x)
+            if k == m / 2 { mid.push(run) }
+        }
+    }
+    (move out, move mid)
+}
+
+fn loop_length(p: Vec<V3>) -> f32 {
+    let l: f32 = 0.0
+    for i in 0..p.len() { l += p[(i + 1) % p.len()].sub(p[i]).length() }
+    l
+}
+/// Slides a wrapped weighted mean over a loop of numbers.
+fn ease_loop(x: Vec<f32>, sigma: f32) -> Vec<f32> {
+    let n = x.len()
+    let r = (sigma * 2.5).to_u64() + 1
+    let out: Vec<f32> = Vec.with_capacity(n)
+    let w: Vec<f32> = []
+    let t: f32 = 0.0
+    for j in 0..r * 2 + 1 {
+        let e = (j.to_f32() - r.to_f32()) / sigma
+        w.push(expf(-0.5 * e * e))
+        t += w[j]
+    }
+    for i in 0..n {
+        let s: f32 = 0.0
+        for j in 0..r * 2 + 1 { s += x[(i + n + j - r) % n] * w[j] }
+        out.push(s / t)
+    }
+    out
+}
+
+/// The circuit as a plain outline for menus, scaled into a unit square with north up.
+pub fn outline(id: u32) -> Vec<V3> {
+    let (p, _) = rounded(corners(id), 1.0)
+    let lo = v3(1.0e9, 0.0, 1.0e9)
+    let hi = v3(-1.0e9, 0.0, -1.0e9)
+    for q in p {
+        lo = v3(fmin(lo.x, q.x), 0.0, fmin(lo.z, q.z))
+        hi = v3(fmax(hi.x, q.x), 0.0, fmax(hi.z, q.z))
+    }
+    let k = 1.0 / fmax(hi.x - lo.x, hi.z - lo.z)
+    let out: Vec<V3> = []
+    let last = v3(9.0, 0.0, 9.0)
+    for q in p {
+        let u = v3((q.x - lo.x) * k, (hi.x - lo.x) * k, (q.z - lo.z) * k)
+        if u.sub(last).len2() > 0.0005 {
+            out.push(u)
+            last = u
+        }
+    }
+    out
+}
+
+pub fn Track.build(mut t: Track, id: u32) {
+    let ven = venue(id)
+    let c = corners(id)
+    let scale: f32 = 1.0
+    for _ in 0..4 { scale *= ven.want / loop_length(rounded(c, scale).0) }
+    let (raw, mid) = rounded(c, scale)
+    let total = loop_length(raw)
+    let n = (total / 2.5).to_u64()
+    let ds = total / n.to_f32()
+    t.id = id
+    t.pit = if id == O_OBSIDIAN { 0 } else { 1 }
+    t.len = total
+    t.ds = ds
+    // Even spacing, then a light smoothing that turns arcs into the easing curves roads really use.
+    let even: Vec<V3> = Vec.with_capacity(n)
+    let seg: u64 = 0
+    let at: f32 = 0.0
+    for i in 0..n {
+        let want = i.to_f32() * ds
+        let l = raw[(seg + 1) % raw.len()].sub(raw[seg]).length()
+        while at + l < want && seg + 1 < raw.len() {
+            at += l
+            seg += 1
+            l = raw[(seg + 1) % raw.len()].sub(raw[seg]).length()
+        }
+        even.push(raw[seg].lerp(raw[(seg + 1) % raw.len()], if l > 0.0001 { sat((want - at) / l) } else { 0.0 }))
+    }
+    let xs: Vec<f32> = []
+    let zs: Vec<f32> = []
+    for q in even {
+        xs.push(q.x)
+        zs.push(q.z)
+    }
+    xs = ease_loop(xs, 2.4)
+    zs = ease_loop(zs, 2.4)
+    // Heights ease from corner to corner.
+    let hs: Vec<f32> = Vec.with_capacity(n)
+    let m = c.len()
+    for i in 0..n {
+        let s = i.to_f32() * ds
+        let j: u64 = m - 1
+        for q in 0..m { if mid[q] <= s { j = q } }
+        if s < mid[0] { j = m - 1 }
+        let e = (j + 1) % m
+        let a = mid[j]
+        let b = mid[e] + (if e == 0 { total } else { 0.0f32 })
+        let x = if s < a { s + total } else { s }
+        let f = sat((x - a) / (b - a))
+        hs.push(mix(c[j][3], c[e][3], f * f * (3.0 - 2.0 * f) * 0.55 + f * 0.45))
+    }
+    hs = ease_loop(hs, 14.0)
+    // Roll the loop so that it begins at the start line.
+    let k0: u64 = 0
+    let bd: f32 = 1.0e12
+    for i in 0..n {
+        let e = sq(xs[i] - ven.sx * scale) + sq(zs[i] + ven.sy * scale)
+        if e < bd {
+            bd = e
+            k0 = i
+        }
+    }
+    t.p = []
+    for i in 0..n {
+        let j = (i + k0) % n
+        t.p.push(v3(xs[j], hs[j], zs[j]))
+    }
+    t.d = []
+    t.n = []
+    let k: Vec<f32> = []
+    let g: Vec<f32> = []
+    for i in 0..n {
+        let a = t.p[(i + n - 1) % n]
+        let b = t.p[(i + 1) % n]
+        let e = b.sub(a)
+        let u = v3(e.x, 0.0, e.z).norm()
+        t.d.push(u)
+        t.n.push(left_of(u))
+        g.push(e.y / (2.0 * ds))
+    }
+    for i in 0..n {
+        let a = t.d[(i + n - 2) % n]
+        let b = t.d[(i + 2) % n]
+        k.push(atan2f(b.dot(left_of(a)), b.dot(a)) / (4.0 * ds))
+    }
+    t.k = ease_loop(k, 1.6)
+    t.grade = move g
+    let cr: Vec<f32> = []
+    for i in 0..n { cr.push((t.grade[(i + 3) % n] - t.grade[(i + n - 3) % n]) / (6.0 * ds)) }
+    t.crest = ease_loop(cr, 5.0)
+    // Corners lean inward, a little more on the purpose-built tracks.
+    let bk: Vec<f32> = []
+    for i in 0..n { bk.push(-clampf(t.k[i] * (if ven.street { 0.9f32 } else { 3.2f32 }), -0.055, 0.055)) }
+    t.bank = ease_loop(bk, 7.0)
+    t.half = []
+    for i in 0..n {
+        // The pit straight is wider.
+        let s = fmin(i.to_f32(), (n - i).to_f32()) * ds
+        t.half.push(ven.half + 1.1 * smooth(330.0, 200.0, s) - (if ven.street { 0.5f32 } else { 0.0f32 }) * smooth(1.0 / 60.0, 1.0 / 25.0, absf(t.k[i])) + (if ven.street { 1.8f32 } else { 0.0f32 }) * smooth(1.0 / 30.0, 1.0 / 16.0, absf(t.k[i])))
+    }
+    t.half = ease_loop(t.half, 6.0)
+    t.margins(ven)
+    t.solve_line()
+    t.solve_speed(1.0)
+    t.mark()
+}
+
+/// How far the barriers stand back, what the run-off is made of, and where the kerbs go.
+fn Track.margins(mut t: Track, ven: Venue) {
+    let n = t.p.len()
+    let ds = t.ds
+    for s in 0..2 {
+        let sg: f32 = if s == 0 { 1.0 } else { -1.0 }
+        // Outside of a corner: positive for side `s` when the road bends the other way.
+        let risk: Vec<f32> = Vec.filled<f32>(n, 0.0)
+        let kb: Vec<f32> = Vec.filled<f32>(n, 0.0)
+        for i in 0..n {
+            let out = -t.k[i] * sg
+            let e = smooth(1.0 / 420.0, 1.0 / 70.0, out)
+            if e > 0.01 {
+                // Cars leave the road from the braking zone to well past the apex.
+                let back = (70.0 / ds).to_u64()
+                let on = (75.0 / ds).to_u64()
+                for j in 0..back + on {
+                    let q = (i + n + j - back) % n
+                    let w = if j < back { j.to_f32() / back.to_f32() } else { 1.0 - (j - back).to_f32() / on.to_f32() }
+                    risk[q] = fmax(risk[q], e * smooth(0.0, 0.7, w))
+                }
+                // Kerb on the way out and the way in.
+                for j in 0..((34.0 / ds).to_u64()) {
+                    let w = 1.0 - j.to_f32() * ds / 34.0
+                    kb[(i + j) % n] = fmax(kb[(i + j) % n], smooth(1.0 / 380.0, 1.0 / 150.0, out) * smooth(0.0, 0.25, w))
+                    kb[(i + n - j) % n] = fmax(kb[(i + n - j) % n], smooth(1.0 / 260.0, 1.0 / 110.0, out) * smooth(0.30, 0.55, w))
+                }
+            }
+            // And along the inside.
+            let ins = smooth(1.0 / 380.0, 1.0 / 180.0, -out)
+            for j in 0..5u64 { kb[(i + n + j - 2) % n] = fmax(kb[(i + n + j - 2) % n], ins) }
+        }
+        let wall: Vec<f32> = []
+        let grav: Vec<f32> = []
+        let tar: Vec<f32> = []
+        for i in 0..n {
+            let base = t.half[i]
+            if ven.street {
+                wall.push(base + 1.55 + risk[i] * 5.0)
+                grav.push(0.0)
+                tar.push(1.0)
+            } else {
+                wall.push(base + 8.5 + risk[i] * 24.0)
+                // Slow corners get tarmac to rejoin from; fast ones get gravel.
+                grav.push(smooth(0.25, 0.6, risk[i]))
+                let slow = smooth(1.0 / 60.0, 1.0 / 32.0, absf(t.k[i]))
+                tar.push(slow * smooth(0.2, 0.5, risk[i]))
+            }
+        }
+        // Never reach past the middle ground to another stretch of road, nor past the centre of a tight bend.
+        for i in 0..n {
+            let lim: f32 = 60.0
+            let j: u64 = 0
+            while j < n {
+                let gap = if j > i { fmin((j - i).to_f32(), (n + i - j).to_f32()) } else { fmin((i - j).to_f32(), (n + j - i).to_f32()) } * ds
+                if gap > 45.0 {
+                    let e = t.p[j].sub(t.p[i])
+                    let e2 = e.x * e.x + e.z * e.z
+                    if e2 < 9000.0 {
+                        let l = e2.sqrt()
+                        let c = (e.x * t.n[i].x + e.z * t.n[i].z) * sg / l
+                        if c > 0.25 { lim = fmin(lim, l * 0.5 / c - 1.2) }
+                    }
+                }
+                j += 2
+            }
+            let kk = t.k[i] * sg
+            if kk > 0.002 { lim = fmin(lim, 0.72 / kk) }
+            wall[i] = fmax(fmin(wall[i], lim), t.half[i] + 1.25)
+            if s == t.pit {
+                // The pit lane opens before the line and closes after it.
+                let m = t.along_line(i)
+                let e = smooth(-PIT_IN - 85.0, -PIT_IN - 15.0, m) * smooth(PIT_OUT + 85.0, PIT_OUT + 15.0, m)
+                if e > 0.0 {
+                    wall[i] = mix(wall[i], t.half[i] + PIT_FRONT, e)
+                    tar[i] = 1.0
+                    grav[i] = 0.0
+                    kb[i] *= 1.0 - smooth(0.0, 0.2, e)
+                }
+            }
+        }
+        // The narrowest neighbour wins, then corners are eased.
+        let tight: Vec<f32> = []
+        for i in 0..n {
+            let b = wall[i]
+            for j in 0..9u64 { b = fmin(b, wall[(i + n + j - 4) % n] + 0.4) }
+            tight.push(b)
+        }
+        t.wall[s] = ease_loop(tight, 2.5)
+        t.gravel[s] = ease_loop(grav, 5.0)
+        t.tarmac[s] = ease_loop(tar, 5.0)
+        t.kerb[s] = ease_loop(kb, 1.2)
+    }
+}
+
+/// Bends a stiff wire through the road: coarse steps first, then finer, so long corners join up.
+fn Track.solve_line(mut t: Track) {
+    let n = t.p.len()
+    t.line = Vec.filled<f32>(n, 0.0)
+    for level in 0..5 {
+        let h = [24u64, 12, 6, 3, 1][level]
+        let m = n / h
+        let rounds = [900u64, 420, 260, 160, 60][level]
+        for _ in 0..rounds {
+            for a in 0..m {
+                let i = a * h
+                let w = t.at(((a + m - 2) % m) * h)
+                let x = t.at(((a + m - 1) % m) * h)
+                let y = t.at(((a + 1) % m) * h)
+                let z = t.at(((a + 2) % m) * h)
+                // Least bending, with a trace of tension so that straights stay straight.
+                let bend = v3((4.0 * (x.x + y.x) - w.x - z.x) / 6.0, 0.0, (4.0 * (x.z + y.z) - w.z - z.z) / 6.0)
+                let taut = v3((x.x + y.x) * 0.5, 0.0, (x.z + y.z) * 0.5)
+                let g = v3(mix(bend.x, taut.x, 0.10) - t.p[i].x, 0.0, mix(bend.z, taut.z, 0.10) - t.p[i].z)
+                let lim = t.half[i] - 1.12
+                t.line[i] = clampf(mix(t.line[i], g.dot(t.n[i]), if level == 0 { 0.9f32 } else { 0.8f32 }), -lim, lim)
+            }
+        }
+        // Fill in between the points just solved.
+        for a in 0..m {
+            let i = a * h
+            let e = if a + 1 < m { i + h } else { n }
+            let l0 = t.line[i]
+            let l1 = t.line[e % n]
+            for q in i + 1..e { t.line[q] = mix(l0, l1, (q - i).to_f32() / (e - i).to_f32()) }
+        }
+    }
+    t.line = ease_loop(t.line, 2.2)
+}
+
+pub fn Track.at(t: Track, i: u64) -> V3 {
+    let k = i % t.p.len()
+    t.p[k].mad(t.n[k], t.line[k])
+}
+
+/// The speed every metre of the line can carry: cornering first, then braking backwards and power forwards.
+pub fn Track.solve_speed(mut t: Track, grip: f32) {
+    let n = t.p.len()
+    let mu = TYRE_MU * grip * 0.955
+    let v: Vec<f32> = []
+    let kk: Vec<f32> = []
+    for i in 0..n {
+        let a = t.at(i + n - 4)
+        let b = t.at(i)
+        let c = t.at(i + 4)
+        let u = b.sub(a)
+        let w = c.sub(b)
+        kk.push(wrap_pi(atan2f(w.x, w.z) - atan2f(u.x, u.z)) / ((u.length() + w.length()) * 0.5))
+    }
+    kk = ease_loop(kk, 1.8)
+    for i in 0..n {
+        let k = absf(kk[i])
+        let lean = -t.bank[i] * signf(kk[i])
+        let g = 9.81 * (1.0 + lean / mu)
+        // Load changes over crests and through dips.
+        let down = DOWNFORCE + t.crest[i]
+        let need = k - mu * down
+        v.push(if need > 0.0001 { fmin((mu * g / need).sqrt(), 99.0) } else { 99.0 })
+    }
+    for _ in 0..2 {
+        for q in 0..n {
+            let i = n - 1 - q
+            let j = (i + 1) % n
+            let b = v[j]
+            let load = 9.81 + DOWNFORCE * b * b
+            let lat = sat(b * b * absf(kk[j]) / (mu * load))
+            let a = mu * 0.90 * load * (1.0 - lat * lat * 0.94).sqrt() + DRAG * b * b + 9.81 * t.grade[i]
+            v[i] = fmin(v[i], (b * b + 2.0 * fmax(a, 2.0) * t.ds).sqrt())
+        }
+    }
+    for _ in 0..2 {
+        for i in 0..n {
+            let j = (i + 1) % n
+            let b = v[i]
+            let load = 9.81 + DOWNFORCE * b * b
+            let lat = sat(b * b * absf(kk[i]) / (mu * load))
+            let push = fmin(POWER / fmax(b, 12.0), mu * 0.56 * load * (1.0 - lat * lat * 0.92).sqrt())
+            let a = push - DRAG * b * b - 9.81 * t.grade[i]
+            v[j] = fmin(v[j], fmax(b * b + 2.0 * a * t.ds, 9.0).sqrt())
+        }
+    }
+    t.v = move v
+    t.lap = 0.0
+    for i in 0..n { t.lap += t.ds / t.v[i] }
+}
+
+/// Numbers the corners and lays out the straights where the rear wing may open.
+fn Track.mark(mut t: Track) {
+    let n = t.p.len()
+    t.apex = []
+    let last: u64 = 0
+    for i in 0..n {
+        let k = absf(t.k[i])
+        if k > 1.0 / 240.0 && (t.apex.len() == 0 || i - last > 12) {
+            let top = true
+            for j in 0..17u64 { if absf(t.k[(i + n + j - 8) % n]) > k { top = false } }
+            if top {
+                t.apex.push(i)
+                last = i
+            }
+        }
+    }
+    t.drs = []
+    let run: u64 = 0
+    let from: u64 = 0
+    // Start counting from a corner so that no straight is cut in two by the line.
+    let base = if t.apex.len() > 0 { t.apex[t.apex.len() - 1] } else { 0u64 }
+    for q in 0..n + 1 {
+        let i = (base + q) % n
+        if absf(t.k[i]) < 1.0 / 420.0 && q < n {
+            if run == 0 { from = i }
+            run += 1
+        } else {
+            if run.to_f32() * t.ds > 430.0 {
+                let a = (from + (90.0 / t.ds).to_u64()) % n
+                let b = (from + run - (60.0 / t.ds).to_u64()) % n
+                t.drs.push((a, b))
+            }
+            run = 0
+        }
+    }
+}
+
+/// Whether sample `i` lies on the stretch from `a` to `b`, going round.
+pub fn between(i: u64, a: u64, b: u64) -> bool { if a <= b { i >= a && i <= b } else { i >= a || i <= b } }
+
+/// Follows the nearest sample from a hint.
+pub fn Track.find(t: Track, p: V3, hint: u64) -> u64 {
+    let n = t.p.len()
+    let i = hint % n
+    let best = sq(t.p[i].x - p.x) + sq(t.p[i].z - p.z)
+    // Walk downhill in either direction; a car never outruns this.
+    for _ in 0..40 {
+        let a = (i + 1) % n
+        let b = (i + n - 1) % n
+        let da = sq(t.p[a].x - p.x) + sq(t.p[a].z - p.z)
+        let db = sq(t.p[b].x - p.x) + sq(t.p[b].z - p.z)
+        if da < best {
+            i = a
+            best = da
+        } else if db < best {
+            i = b
+            best = db
+        } else {
+            break
+        }
+    }
+    i
+}
+pub fn Track.find_all(t: Track, p: V3) -> u64 {
+    let best: u64 = 0
+    let bd: f32 = 1.0e12
+    for i in 0..t.p.len() {
+        let d = sq(t.p[i].x - p.x) + sq(t.p[i].z - p.z)
+        if d < bd {
+            bd = d
+            best = i
+        }
+    }
+    best
+}
+pub fn Track.heading(t: Track, i: u64) -> f32 {
+    let d = t.d[i % t.p.len()]
+    atan2f(d.x, d.z)
+}
+
+/// The ground under a point beside sample `i`.
+@derive(Copy)
+pub struct Ground { pub y: f32, pub lat: f32, pub grade: f32, pub bank: f32, pub crest: f32, pub half: f32, pub f: f32 }
+
+/// Height across the road at `lat` metres left of centre, relative to the centre.
+pub fn cross_height(bank: f32, half: f32, kerb: f32, lat: f32) -> f32 {
+    let a = absf(lat)
+    let s = signf(lat)
+    let e = a - half
+    if e <= 0.0 { return bank * lat }
+    // Beyond the line the camber fades out and the ground falls away gently.
+    let y = bank * s * (half + 7.0 * (1.0 - expf(-e / 7.0))) - 0.018 * e - 0.02
+    if kerb > 0.02 && e < 1.5 { y = bank * s * a + kerb * 0.062 * smooth(0.0, 1.1, e) * smooth(1.5, 1.35, e) }
+    y
+}
+
+pub fn Track.ground(t: Track, i: u64, p: V3) -> Ground {
+    let n = t.p.len()
+    let a = i % n
+    let r = p.sub(t.p[a])
+    let along = r.x * t.d[a].x + r.z * t.d[a].z
+    let b = if along >= 0.0 { (a + 1) % n } else { (a + n - 1) % n }
+    let f = sat(absf(along) / t.ds)
+    let la = r.x * t.n[a].x + r.z * t.n[a].z
+    let e = p.sub(t.p[b])
+    let lat = mix(la, e.x * t.n[b].x + e.z * t.n[b].z, f)
+    let s: u64 = if lat >= 0.0 { 0 } else { 1 }
+    let bank = mix(t.bank[a], t.bank[b], f)
+    let half = mix(t.half[a], t.half[b], f)
+    Ground {
+        y: mix(t.p[a].y, t.p[b].y, f) + cross_height(bank, half, t.kerb[s][a], lat), lat, grade: mix(t.grade[a], t.grade[b], f), bank, crest: mix(t.crest[a], t.crest[b], f), half,
+        f: if along >= 0.0 { f } else { -f },
+    }
+}
+
+/// What a tyre at `lat` is rolling on.
+pub fn Track.surface(t: Track, i: u64, lat: f32) -> u32 {
+    let a = i % t.p.len()
+    let s: u64 = if lat >= 0.0 { 0 } else { 1 }
+    let e = absf(lat) - t.half[a]
+    if e < 0.05 { return G_ROAD }
+    if t.kerb[s][a] > 0.15 && e < 1.45 { return G_KERB }
+    if t.tarmac[s][a] > 0.5 { return G_TARMAC }
+    if t.gravel[s][a] > 0.5 && e > 3.4 { return G_GRAVEL }
+    G_GRASS
+}

@@ -1,0 +1,115 @@
+/// The w's light field, solved once at start-up: every lamp, sign, screen and shopfront is
+/// accumulated into a coarse volume, with buildings casting shadows. Shaders then light any
+/// surface, puddle, raindrop or wisp of fog from thousands of lamps with two texture reads.
+namespace formula
+
+pub const GX: u32 = 192
+pub const GZ: u32 = 192
+pub const GY: u32 = 12
+
+fn cell_y(k: u32) -> f32 {
+    let q = (k.to_f32() + 0.5) / GY.to_f32()
+    q * q * 60.0
+}
+
+pub struct Bake { pub c: Vec<f32>, pub d: Vec<f32> }
+
+pub fn bake_lights(w: World) -> Bake {
+    let n = (GX * GZ * GY).to_u64()
+    let c: Vec<f32> = Vec.filled<f32>(n * 3, 0.0)
+    let d: Vec<f32> = Vec.filled<f32>(n * 3, 0.0)
+    let sx = (w.gn.to_f32() * w.gc) / GX.to_f32()
+    let sz = (w.gn.to_f32() * w.gc) / GZ.to_f32()
+    for l in w.lights {
+        let i0 = clampf((l.p.x - l.r - w.gx) / sx, 0.0, 191.0).to_u32()
+        let i1 = clampf((l.p.x + l.r - w.gx) / sx, 0.0, 191.0).to_u32()
+        let j0 = clampf((l.p.z - l.r - w.gz) / sz, 0.0, 191.0).to_u32()
+        let j1 = clampf((l.p.z + l.r - w.gz) / sz, 0.0, 191.0).to_u32()
+        for j in j0..j1 + 1 {
+            let z = w.gz + (j.to_f32() + 0.5) * sz
+            for i in i0..i1 + 1 {
+                let x = w.gx + (i.to_f32() + 0.5) * sx
+                let flat2 = (x - l.p.x) * (x - l.p.x) + (z - l.p.z) * (z - l.p.z)
+                if flat2 < l.r * l.r {
+                    for k in 0..GY {
+                        let y = cell_y(k)
+                        let v = v3(l.p.x - x, l.p.y - y, l.p.z - z)
+                        let d2 = v.len2()
+                        if d2 < l.r * l.r {
+                            // Walk toward the lamp; tall cells in between block it.
+                            let open: f32 = 1.0
+                            for s in (if l.roofed { 6u32 } else { 1u32 })..6 {
+                                let t = s.to_f32() / 6.5
+                                if w.height_at(x + v.x * t, z + v.z * t) > y + v.y * t { open -= 0.34 }
+                            }
+                            if open > 0.0 {
+                                let e = 1.0 - d2 / (l.r * l.r)
+                                let a = e * e / (d2 + 4.0) * open
+                                let q = ((k * GZ + j) * GX + i).to_u64() * 3
+                                c[q] += l.c.x * a
+                                c[q + 1] += l.c.y * a
+                                c[q + 2] += l.c.z * a
+                                let e2 = (l.c.x + l.c.y + l.c.z) * a / fmax(d2.sqrt(), 0.1)
+                                d[q] += v.x * e2
+                                d[q + 1] += v.y * e2
+                                d[q + 2] += v.z * e2
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Bake { c: move c, d: move d }
+}
+
+/// Uploads the field; the direction texture's alpha carries how much sky each cell can see.
+pub fn upload_bake(mut g: Gfx, w: World, b: Bake, tex_c: u32, tex_d: u32) {
+    g.texture(tex_c, T_3D, F_R11, GX, GZ, GY, 1, S_LINEAR)
+    g.texture(tex_d, T_3D, F_RGBA8, GX, GZ, GY, 1, S_LINEAR)
+    g.tex_head(tex_c, GX, GZ, 0, GY, b.c.len())
+    for x in b.c { g.f(x) }
+    g.tex_head(tex_d, GX, GZ, 0, GY, b.c.len() / 3)
+    let sx = (w.gn.to_f32() * w.gc) / GX.to_f32()
+    let sz = (w.gn.to_f32() * w.gc) / GZ.to_f32()
+    let ca: [f32; 10] = [0.0; 10]
+    let sa: [f32; 10] = [0.0; 10]
+    for a in 0..10 {
+        ca[a] = cosf((a.to_f32() + 0.3) / 10.0 * TAU)
+        sa[a] = sinf((a.to_f32() + 0.3) / 10.0 * TAU)
+    }
+    let steps: [f32; 5] = [3.5, 8.0, 16.0, 30.0, 55.0]
+    for k in 0..GY {
+        let y = cell_y(k)
+        for j in 0..GZ {
+            let z = w.gz + (j.to_f32() + 0.5) * sz
+            for i in 0..GX {
+                let x = w.gx + (i.to_f32() + 0.5) * sx
+                let q = ((k * GZ + j) * GX + i).to_u64() * 3
+                let l = b.c[q] + b.c[q + 1] + b.c[q + 2]
+                let dv = if l > 0.00001 { v3(b.d[q], b.d[q + 1], b.d[q + 2]).scale(1.0 / l) } else { v3(0.0, 0.0, 0.0) }
+                let sky: f32 = 0.0
+                for a in 0..10 {
+                    let tan: f32 = 0.0
+                    for s in 0..5 {
+                        let r = steps[s]
+                        let rise = w.height_at(x + ca[a] * r, z + sa[a] * r) - y
+                        if rise > tan * r { tan = rise / r }
+                    }
+                    sky += 1.0 / (1.0 + tan * tan)
+                }
+                g.c.push(rgba(dv.x * 0.5 + 0.5, dv.y * 0.5 + 0.5, dv.z * 0.5 + 0.5, sky * 0.1))
+            }
+        }
+    }
+}
+
+/// By day the sky does the work: a field with no lamps and nothing overhead.
+pub fn upload_open(mut g: Gfx, tex_c: u32, tex_d: u32) {
+    g.texture(tex_c, T_3D, F_R11, 4, 4, 2, 1, S_LINEAR)
+    g.texture(tex_d, T_3D, F_RGBA8, 4, 4, 2, 1, S_LINEAR)
+    g.tex_head(tex_c, 4, 4, 0, 2, 96)
+    for _ in 0..96 { g.f(0.0) }
+    g.tex_head(tex_d, 4, 4, 0, 2, 32)
+    for _ in 0..32 { g.c.push(0xff808080) }
+}

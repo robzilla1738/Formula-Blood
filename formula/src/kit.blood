@@ -1,0 +1,153 @@
+/// Modelling tools shared by cars and scenery: curved patches, blocks, pipes, turned profiles.
+namespace formula
+
+/// Surfaces that carry their normal in the uv pair; byte 7 in the material says so.
+pub const OCT: u32 = 7
+
+pub fn Mesh.skin(mut m: Mesh, p: V3, n: V3) -> u32 {
+    let uv = oct_u(n)
+    m.vert(p, n, uv.0, uv.1)
+}
+
+/// A smooth surface over the unit square. `flip` turns it inside out, for mirrored parts.
+pub fn Mesh.patch(mut m: Mesh, nu: u32, nv: u32, flip: bool, f: |f32, f32| -> V3) {
+    let base = m.count()
+    let e: f32 = 0.002
+    for j in 0..nv + 1 {
+        for i in 0..nu + 1 {
+            let u = i.to_f32() / nu.to_f32()
+            let v = j.to_f32() / nv.to_f32()
+            // Step inward at the borders so open edges keep an honest normal.
+            let du = f(fmin(u + e, 1.0), v).sub(f(fmax(u - e, 0.0), v))
+            let dv = f(u, fmin(v + e, 1.0)).sub(f(u, fmax(v - e, 0.0)))
+            if du.len2() < 1.0e-12 {
+                let w = if v < 0.5 { v + 0.01 } else { v - 0.01 }
+                du = f(fmin(u + e, 1.0), w).sub(f(fmax(u - e, 0.0), w))
+            }
+            let n = du.cross(dv).norm()
+            let _ = m.skin(f(u, v), if flip { n.scale(-1.0) } else { n })
+        }
+    }
+    let w = nu + 1
+    for j in 0..nv {
+        for i in 0..nu {
+            let a = base + j * w + i
+            if flip {
+                m.tri(a, a + w, a + w + 1)
+                m.tri(a, a + w + 1, a + 1)
+            } else {
+                m.tri(a, a + 1, a + w + 1)
+                m.tri(a, a + w + 1, a + w)
+            }
+        }
+    }
+}
+
+fn boxed(c: V3, h: V3, p: V3) -> V3 { v3(c.x + p.x * h.x, c.y + p.y * h.y, c.z + p.z * h.z) }
+
+/// A sharp-edged block between two corners.
+pub fn Mesh.block(mut m: Mesh, a: V3, b: V3) {
+    let c = a.add(b).scale(0.5)
+    let h = b.sub(a).scale(0.5)
+    for k in 0..6 {
+        let s: f32 = if k % 2 == 0 { 1.0 } else { -1.0 }
+        let n = if k < 2 { v3(s, 0.0, 0.0) } else if k < 4 { v3(0.0, s, 0.0) } else { v3(0.0, 0.0, s) }
+        let u = if k < 2 { v3(0.0, s, 0.0) } else if k < 4 { v3(0.0, 0.0, s) } else { v3(s, 0.0, 0.0) }
+        let v = n.cross(u)
+        let i = m.skin(boxed(c, h, n.sub(u).sub(v)), n)
+        let _ = m.skin(boxed(c, h, n.add(u).sub(v)), n)
+        let _ = m.skin(boxed(c, h, n.add(u).add(v)), n)
+        let _ = m.skin(boxed(c, h, n.sub(u).add(v)), n)
+        m.tri(i, i + 1, i + 2)
+        m.tri(i, i + 2, i + 3)
+    }
+}
+pub fn Mesh.pair(mut m: Mesh, a: V3, b: V3) {
+    m.block(a, b)
+    m.block(v3(-b.x, a.y, a.z), v3(-a.x, b.y, b.z))
+}
+pub fn Mesh.pipe(mut m: Mesh, a: V3, b: V3, r0: f32, r1: f32, seg: u32, inside: bool) {
+    let t = b.sub(a).norm()
+    let h = if absf(t.y) > 0.9 { v3(1.0, 0.0, 0.0) } else { v3(0.0, 1.0, 0.0) }
+    let s = h.cross(t).norm()
+    let q = t.cross(s)
+    m.patch(seg, 1, inside, |u, v| a.lerp(b, v).add(s.scale(cosf(u * TAU)).add(q.scale(sinf(u * TAU))).scale(mix(r0, r1, v))))
+}
+/// Revolves a profile of (radius, x) pairs around the axle.
+pub fn lathe(mut m: Mesh, prof: [(f32, f32)], seg: u32) {
+    for k in 1..prof.len() {
+        let a = prof[k - 1]
+        let b = prof[k]
+        let dx = b.1 - a.1
+        let dr = b.0 - a.0
+        let l = fmax((dx * dx + dr * dr).sqrt(), 0.0001)
+        let base = m.count()
+        for i in 0..seg + 1 {
+            let t = i.to_f32() / seg.to_f32() * TAU
+            let c = cosf(t)
+            let s = sinf(t)
+            let n = v3(-dr / l, dx / l * c, dx / l * s)
+            let _ = m.skin(v3(a.1, a.0 * c, a.0 * s), n)
+            let _ = m.skin(v3(b.1, b.0 * c, b.0 * s), n)
+        }
+        for i in 0..seg {
+            let q = base + i * 2
+            m.tri(q, q + 2, q + 1)
+            m.tri(q + 1, q + 2, q + 3)
+        }
+    }
+}
+
+
+/// Turns and moves everything added since `from`.
+pub fn Mesh.turn(mut m: Mesh, from: u64, p: V3, yaw: f32) {
+    let c = cosf(yaw)
+    let s = sinf(yaw)
+    let i = from
+    while i < m.v.len() {
+        let x = f32.from_bits(m.v[i])
+        let y = f32.from_bits(m.v[i + 1])
+        let z = f32.from_bits(m.v[i + 2])
+        m.v[i] = (p.x + x * c + z * s).to_bits()
+        m.v[i + 1] = (p.y + y).to_bits()
+        m.v[i + 2] = (p.z - x * s + z * c).to_bits()
+        let n = m.v[i + 3]
+        let nx = unsnorm(n)
+        let nz = unsnorm(n >> 16)
+        m.v[i + 3] = snorm(nx * c + nz * s) | (n & 0xff00ff00) | (snorm(-nx * s + nz * c) << 16)
+        i += 8
+    }
+}
+fn unsnorm(b: u32) -> f32 {
+    let k = (b & 255).to_i32()
+    (if k > 127 { k - 256 } else { k }).to_f32() / 127.0
+}
+
+/// A smooth curve through a chain of points, `t` in 0..1.
+fn curve_at(pts: [V3], t: f32) -> V3 {
+    let n = pts.len()
+    let x = clampf(t, 0.0, 0.99999) * (n - 1).to_f32()
+    let i = x.to_u64()
+    let f = x - i.to_f32()
+    let p1 = pts[i]
+    let p2 = pts[i + 1]
+    let p0 = if i > 0 { pts[i - 1] } else { p1.scale(2.0).sub(p2) }
+    let p3 = if i + 2 < n { pts[i + 2] } else { p2.scale(2.0).sub(p1) }
+    let a = p1.scale(2.0)
+    let b = p2.sub(p0).scale(f)
+    let c = p0.scale(2.0).sub(p1.scale(5.0)).add(p2.scale(4.0)).sub(p3).scale(f * f)
+    let d = p1.scale(3.0).sub(p0).sub(p2.scale(3.0)).add(p3).scale(f * f * f)
+    a.add(b).add(c).add(d).scale(0.5)
+}
+
+/// Sweeps an oval along a chain of points: `ra` across, `rb` along `up`.
+pub fn Mesh.sweep(mut m: Mesh, pts: [V3], ra: f32, rb: f32, up: V3, seg: u32, per: u32, inside: bool) {
+    let steps = (pts.len() - 1).to_u32() * per
+    m.patch(seg, steps, inside, |u, v| {
+        let c = curve_at(pts, v)
+        let t = curve_at(pts, fmin(v + 0.01, 1.0)).sub(curve_at(pts, fmax(v - 0.01, 0.0))).norm()
+        let s = up.cross(t).norm()
+        let q = t.cross(s)
+        c.add(s.scale(cosf(u * TAU) * ra)).add(q.scale(sinf(u * TAU) * rb))
+    })
+}

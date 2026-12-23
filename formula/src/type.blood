@@ -1,0 +1,180 @@
+/// Vermilion Grotesk: the interface typeface. Each letter is a drawn skeleton (straight strokes and
+/// quadratic corners on a 60-unit cap height), swept with a flat-ended pen at two weights and
+/// baked to a distance field, so it stays sharp from captions to countdown numerals.
+namespace formula
+
+/// Outer width, then the path: M move, L line, Q corner.
+const DRAWN: [str; 64] = [
+    "20", "14 M7 0L7 1M7 19L7 60", "", "", "42 M41 45Q41 60 26 60L16 60Q1 60 1 46Q1 33 15 31L27 29Q42 27 42 14Q42 0 26 0L16 0Q0 0 0 15M21 62L21 68M21 -8L21 -2",
+    "", "", "12 M6 46L6 60", "20 M20 66Q0 48 0 30Q0 12 20 -6", "20 M0 66Q20 48 20 30Q20 12 0 -6", "", "36 M0 30L36 30M18 12L18 48", "14 M8 0L4 -9",
+    "26 M0 29L26 29", "14 M7 0L7 1", "30 M0 0L30 60",
+    "42 M0 17Q0 0 16 0L26 0Q42 0 42 17L42 43Q42 60 26 60L16 60Q0 60 0 43L0 17", "42 M27 0L27 60M27 59L7 45",
+    "42 M0 43Q0 60 16 60L26 60Q42 60 42 45Q42 36 33 28L3 2M0 0L42 0",
+    "42 M0 49Q1 60 15 60L26 60Q41 60 41 46Q41 32 27 32L19 32M27 32Q42 32 42 16Q42 0 26 0L15 0Q1 0 0 12",
+    "43 M27 60L1 16M0 14L43 14M33 0L33 40", "42 M38 60L4 60M4 60L3 32Q10 38 21 38L24 38Q42 38 42 20Q42 0 24 0L16 0Q0 0 0 14",
+    "42 M39 49Q38 60 24 60L17 60Q0 60 0 43L0 17Q0 0 16 0L26 0Q42 0 42 18Q42 36 26 36L16 36Q0 36 0 20", "42 M0 60L41 60M41 59L16 0",
+    "42 M16 32Q1 32 1 46Q1 60 16 60L26 60Q41 60 41 46Q41 32 26 32L16 32Q0 32 0 16Q0 0 16 0L26 0Q42 0 42 16Q42 32 26 32",
+    "42 M3 11Q4 0 18 0L25 0Q42 0 42 17L42 43Q42 60 26 60L16 60Q0 60 0 42Q0 24 16 24L26 24Q42 24 42 40",
+    "14 M7 8L7 9M7 43L7 44", "14 M7 43L7 44M8 6L4 -4", "30 M28 54L2 30L28 6", "36 M0 20L36 20M0 42L36 42", "30 M2 54L28 30L2 6", "38 M0 45Q0 60 14 60L24 60Q38 60 38 46Q38 36 28 32Q19 28 19 18M19 0L19 1",
+    "", "46 M0 0L21 60M25 60L46 0M8 15L38 15", "42 M0 0L0 60M0 60L24 60Q39 60 39 46Q39 32 24 32L0 32M24 32Q42 32 42 16Q42 0 25 0L0 0",
+    "42 M42 45Q42 60 26 60L16 60Q0 60 0 43L0 17Q0 0 16 0L26 0Q42 0 42 15", "43 M0 0L0 60M0 60L23 60Q43 60 43 41L43 19Q43 0 23 0L0 0",
+    "36 M0 0L0 60M0 60L36 60M0 31L32 31M0 0L36 0", "35 M0 0L0 60M0 60L35 60M0 29L31 29",
+    "43 M43 46Q43 60 27 60L16 60Q0 60 0 43L0 17Q0 0 16 0L27 0Q43 0 43 17L43 29M43 29L25 29", "43 M0 0L0 60M43 0L43 60M0 31L43 31", "13 M6 0L6 60",
+    "34 M34 60L34 16Q34 0 18 0L16 0Q0 0 0 15", "44 M0 0L0 60M41 60L2 24M15 36L43 0", "34 M0 60L0 0M0 0L34 0",
+    "54 M0 0L0 60M2 60L27 17M52 60L27 17M54 0L54 60", "45 M0 0L0 60M2 60L43 0M45 0L45 60",
+    "44 M0 18Q0 0 17 0L27 0Q44 0 44 18L44 42Q44 60 27 60L17 60Q0 60 0 42L0 18", "41 M0 0L0 60M0 60L24 60Q41 60 41 43Q41 25 24 25L0 25",
+    "44 M0 18Q0 0 17 0L27 0Q44 0 44 18L44 42Q44 60 27 60L17 60Q0 60 0 42L0 18M27 17L44 0", "43 M0 0L0 60M0 60L25 60Q42 60 42 43Q42 26 25 26L0 26M23 26L42 0",
+    "42 M41 48Q40 60 26 60L16 60Q1 60 1 46Q1 34 15 31L27 29Q42 26 42 14Q42 0 26 0L16 0Q1 0 0 12", "41 M0 60L41 60M20 0L20 60",
+    "43 M0 60L0 17Q0 0 16 0L27 0Q43 0 43 17L43 60", "45 M0 60L20 0M25 0L45 60", "66 M0 60L15 0M18 0L32 58M34 58L48 0M51 0L66 60",
+    "44 M1 0L43 60M1 60L43 0", "44 M0 60L21 26M44 60L23 26M22 0L22 27", "40 M0 60L40 60M39 58L1 2M0 0L40 0",
+    "", "", "", "", "",
+]
+const HEAVY: f32 = 13.4
+const BOOK: f32 = 9.0
+
+@derive(Copy)
+struct Seg { pub ax: f32, pub ay: f32, pub bx: f32, pub by: f32, pub ca: bool, pub cb: bool, pub bend: bool }
+
+fn drawn_width(g: u64) -> f32 {
+    let s: [u8] = DRAWN[g]
+    let v: f32 = 0.0
+    for c in s {
+        if c < 48 || c > 57 { break }
+        v = v * 10.0 + (c.to_u32() - 48).to_f32()
+    }
+    v
+}
+
+/// Reads a skeleton into segments; every loose end is flagged so the pen can square it off.
+fn drawn_path(g: u64) -> Vec<Seg> {
+    let s: [u8] = DRAWN[g]
+    let out: Vec<Seg> = []
+    let nums: [f32; 4] = [0.0; 4]
+    let k: u64 = 0
+    let op: u8 = 'W'
+    let v: f32 = 0.0
+    let neg = false
+    let open = false
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    let start: u64 = 0
+    let n = s.len()
+    for i in 0..n + 1 {
+        let c = if i < n { s[i] } else { 'M' }
+        if c >= 48 && c <= 57 {
+            v = v * 10.0 + (c.to_u32() - 48).to_f32()
+            open = true
+        } else {
+            if open {
+                nums[k] = if neg { -v } else { v }
+                k += 1
+                open = false
+                v = 0.0
+                neg = false
+            }
+            if c == '-' { neg = true }
+            if c == 'M' || c == 'L' || c == 'Q' {
+                if op == 'M' {
+                    x = nums[0]
+                    y = nums[1]
+                    start = out.len()
+                } else if op == 'L' {
+                    out.push(Seg { ax: x, ay: y, bx: nums[0], by: nums[1], ca: out.len() == start, cb: false, bend: false })
+                    x = nums[0]
+                    y = nums[1]
+                } else if op == 'Q' {
+                    let (px, py) = (x, y)
+                    for q in 1..8 {
+                        let t = q.to_f32() / 7.0
+                        let a = (1.0 - t) * (1.0 - t)
+                        let b = 2.0 * t * (1.0 - t)
+                        let nx = a * px + b * nums[0] + t * t * nums[2]
+                        let ny = a * py + b * nums[1] + t * t * nums[3]
+                        out.push(Seg { ax: x, ay: y, bx: nx, by: ny, ca: out.len() == start, cb: false, bend: true })
+                        x = nx
+                        y = ny
+                    }
+                }
+                if c == 'M' && out.len() > 0 { out[out.len() - 1].cb = true }
+                op = c
+                k = 0
+            }
+        }
+    }
+    out
+}
+
+/// Signed distance to the swept letter, in units; negative inside.
+fn inked(path: [Seg], x: f32, y: f32, h: f32, w: f32) -> f32 {
+    // Skeletons touch the outer box; the pen is inset by half its width so both weights fill it.
+    let sx = (w - 2.0 * h) / w
+    let sy = (60.0 - 2.0 * h) / 60.0
+    let best: f32 = 99.0
+    for s in path {
+        let ax = h + s.ax * sx
+        let ay = h + s.ay * sy
+        let dx = h + s.bx * sx - ax
+        let dy = h + s.by * sy - ay
+        let l = fmax((dx * dx + dy * dy).sqrt(), 0.001)
+        let ux = dx / l
+        let uy = dy / l
+        let t = (x - ax) * ux + (y - ay) * uy
+        let p = absf((y - ay) * ux - (x - ax) * uy)
+        let over = if s.bend { 0.0f32 } else { h }
+        let lo = if s.ca { -over } else { 0.0f32 }
+        let hi = if s.cb { l + over } else { l }
+        // Square ends where the pen lifts, round joints where strokes meet.
+        let d = if t < 0.0 && !s.ca { (t * t + p * p).sqrt() - h } else if t > l && !s.cb { ((t - l) * (t - l) + p * p).sqrt() - h } else {
+            let e = fmax(lo - t, t - hi)
+            let q = p - h
+            if e > 0.0 && q > 0.0 { (e * e + q * q).sqrt() } else { fmax(q, e) }
+        }
+        if d < best { best = d }
+    }
+    best
+}
+
+/// Bakes both weights: red is heavy, green is book. 8 x 8 cells of 94 units, origin 16 in from each edge.
+pub fn build_type(mut g: Gfx, tex: u32, size: u32) {
+    let cell = size / 8
+    let px: Vec<u32> = Vec.filled<u32>((size * size).to_u64(), 0xff000000)
+    let unit_ = 94.0 / cell.to_f32()
+    for k in 0..64 {
+        let path = drawn_path(k)
+        if path.len() > 0 {
+            let w = drawn_width(k)
+            let deep = k == 12 || k == 4 || k == 27 || k == 8 || k == 9
+            for j in 0..cell {
+                for i in 0..cell {
+                    let x = (i.to_f32() + 0.5) * unit_ - 16.0
+                    let y = (j.to_f32() + 0.5) * unit_ - 16.0
+                    if x < w + 9.0 {
+                        // Diagonals are planed flat at the baseline and cap height.
+                        let trim = if deep { -9.0 } else { fmax(-y, y - 60.0) }
+                        let a = fmax(inked(path, x, y, HEAVY * 0.5, w), trim)
+                        let b = fmax(inked(path, x, y, BOOK * 0.5, w), trim)
+                        let c = to_byte(sat(0.5 - a / 16.0)) | (to_byte(sat(0.5 - b / 16.0)) << 8) | 0xff000000
+                        px[((k.to_u32() / 8 * cell + j) * size + (k.to_u32() % 8) * cell + i).to_u64()] = c
+                    }
+                }
+            }
+        }
+    }
+    g.texture(tex, T_2D, F_RGBA8, size, size, 1, 0, S_LINEAR | S_MIPS)
+    g.tex_u32(tex, size, size, 0, px)
+    g.mips(tex)
+}
+
+/// Pen advance in units, side bearings included.
+fn type_adv(c: u8, heavy: bool) -> f32 {
+    let g = glyph_of(c)
+    let w = drawn_width(g)
+    if g == 0 { return if heavy { 19.0 } else { 22.0 } }
+    w + (if heavy { 7.5f32 } else { 12.5f32 })
+}
+pub fn type_width(s: str, heavy: bool) -> f32 {
+    let w: f32 = 0.0
+    let b: [u8] = s
+    for c in b { w += type_adv(c, heavy) }
+    w - (if heavy { 7.5f32 } else { 12.5f32 })
+}
