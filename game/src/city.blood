@@ -18,7 +18,7 @@ pub const SEA_Z: f32 = 474.0
 pub struct Box2 { pub x0: f32, pub z0: f32, pub x1: f32, pub z1: f32, pub h: f32 }
 
 @derive(Copy)
-pub struct Light { pub p: V3, pub c: V3, pub r: f32 }
+pub struct Light { pub p: V3, pub c: V3, pub r: f32, pub roofed: bool = false }
 
 @derive(Copy)
 pub struct Prop { pub kind: u32, pub p: V3, pub yaw: f32, pub s: f32, pub v: f32 }
@@ -38,7 +38,12 @@ pub const P_DUMPSTER: u32 = 8
 pub const P_BOLLARD: u32 = 9
 pub const P_BUSH: u32 = 10
 pub const P_SHELTER: u32 = 11
-pub const N_PROPS: u32 = 12
+/// Race furniture, placed per circuit.
+pub const P_BARRIER: u32 = 12
+pub const P_GATE: u32 = 13
+pub const P_CHEVRON: u32 = 14
+pub const P_CONE: u32 = 15
+pub const N_PROPS: u32 = 16
 
 pub struct City {
     pub mesh: Mesh
@@ -52,9 +57,9 @@ pub struct City {
 }
 
 pub const HC: f32 = 3.0
-pub const HX: u32 = 280
+pub const HX: u32 = 420
 pub const HZ: u32 = 200
-pub const HOX: f32 = -84.0
+pub const HOX: f32 = -294.0
 pub const HOZ: f32 = -84.0
 
 pub fn City.new(seed: u32) -> City {
@@ -67,8 +72,8 @@ pub fn City.new(seed: u32) -> City {
 pub fn City.height_at(c: City, x: f32, z: f32) -> f32 {
     let i = ((x - HOX) / HC).to_i32()
     let j = ((z - HOZ) / HC).to_i32()
-    if i < 0 || j < 0 || i >= 280 || j >= 200 { return 0.0 }
-    c.height[(j * 280 + i).to_u64()]
+    if i < 0 || j < 0 || i >= 420 || j >= 200 { return 0.0 }
+    c.height[(j * 420 + i).to_u64()]
 }
 
 fn City.solid(mut c: City, x0: f32, z0: f32, x1: f32, z1: f32, h: f32) {
@@ -666,17 +671,17 @@ pub fn City.edges(mut c: City) {
     }
     // Promenade, sea wall, beach and water.
     let pz = Z_MAX + RW
-    c.sidewalk(-8.0, pz, X_MAX + 8.0, pz + 11.0)
+    c.sidewalk(-46.0, pz, X_MAX + 46.0, pz + 11.0)
     c.mesh.tex(L_STUCCO, 8, 0xfff0e8dc)
-    let wx: f32 = -8.0
-    while wx < X_MAX + 8.0 {
+    let wx: f32 = -48.0
+    while wx < X_MAX + 46.0 {
         c.mesh.aabb(v3(wx, CURB, pz + 10.2), v3(wx + 7.4, 1.0, pz + 10.75), NO_BASE)
         c.mesh.aabb(v3(wx + 7.4, CURB, pz + 10.1), v3(wx + 8.0, 1.25, pz + 10.85), NO_BASE)
         wx += 8.0
     }
-    c.boxes.push(Box2 { x0: -20.0, z0: pz + 10.2, x1: X_MAX + 20.0, z1: pz + 14.0, h: 1.0 })
+    c.boxes.push(Box2 { x0: -60.0, z0: pz + 10.2, x1: X_MAX + 60.0, z1: pz + 14.0, h: 1.0 })
     c.mesh.tex(L_SAND, 3, 0xffffffff)
-    c.mesh.quad(v3(-300.0, -1.9, SEA_Z + 14.0), v3(X_MAX + 300.0, -1.9, SEA_Z + 14.0), v3(X_MAX + 300.0, 0.1, pz + 11.0), v3(-300.0, 0.1, pz + 11.0))
+    c.mesh.quad(v3(-700.0, -1.9, SEA_Z + 14.0), v3(X_MAX + 700.0, -1.9, SEA_Z + 14.0), v3(X_MAX + 700.0, 0.1, pz + 11.0), v3(-700.0, 0.1, pz + 11.0))
     c.mesh.set(mat4b(M_SEA, 0, 0, 0), 0xffffffff)
     c.mesh.quad(v3(-2600.0, -0.9, 3000.0), v3(3300.0, -0.9, 3000.0), v3(3300.0, -0.9, SEA_Z), v3(-2600.0, -0.9, SEA_Z))
     let t: f32 = 5.0
@@ -689,7 +694,7 @@ pub fn City.edges(mut c: City) {
     }
     // Outer ring: three sides of solid city, so streets end in walls rather than in nothing.
     for k in 0..3 {
-        let len = if k == 0 { X_MAX + 100.0 } else { Z_MAX + 60.0 }
+        let len = if k == 0 { X_MAX + 100.0 } else { Z_MAX - 70.0 }
         let s: f32 = 0.0
         while s < len {
             let w = c.rng.range(24.0, 44.0)
@@ -699,9 +704,9 @@ pub fn City.edges(mut c: City) {
             let b = if k == 0 {
                 Box2 { x0: s - 50.0, x1: s - 50.0 + w, z0: -g - d, z1: -g, h }
             } else if k == 1 {
-                Box2 { x0: -g - d, x1: -g, z0: s - 12.0, z1: s - 12.0 + w, h }
+                Box2 { x0: -g - d, x1: -g, z0: s + 14.0, z1: s + 14.0 + w, h }
             } else {
-                Box2 { x0: X_MAX + g, x1: X_MAX + g + d, z0: s - 12.0, z1: s - 12.0 + w, h }
+                Box2 { x0: X_MAX + g, x1: X_MAX + g + d, z0: s + 14.0, z1: s + 14.0 + w, h }
             }
             if !(k > 0 && b.z1 > Z_MAX + 24.0) {
                 let roll = c.rng.pick(5)
@@ -715,12 +720,12 @@ pub fn City.edges(mut c: City) {
     c.mesh.set(mat4b(M_WALK, 0, 0, 0), 0xffffffff)
     let g = RW + WALK
     let y = v3(0.0, CURB, 0.0)
-    c.mesh.quad(v3(-g, 0.0, -RW).add(y), v3(X_MAX + g, 0.0, -RW).add(y), v3(X_MAX + g, 0.0, -g).add(y), v3(-g, 0.0, -g).add(y))
-    c.mesh.quad(v3(-g, 0.0, Z_MAX + 20.0).add(y), v3(-RW, 0.0, Z_MAX + 20.0).add(y), v3(-RW, 0.0, -RW).add(y), v3(-g, 0.0, -RW).add(y))
-    c.mesh.quad(v3(X_MAX + RW, 0.0, Z_MAX + 20.0).add(y), v3(X_MAX + g, 0.0, Z_MAX + 20.0).add(y), v3(X_MAX + g, 0.0, -RW).add(y), v3(X_MAX + RW, 0.0, -RW).add(y))
+    c.mesh.quad(v3(-50.0, 0.0, -RW).add(y), v3(X_MAX + 50.0, 0.0, -RW).add(y), v3(X_MAX + 50.0, 0.0, -g).add(y), v3(-50.0, 0.0, -g).add(y))
+    c.mesh.quad(v3(-g, 0.0, Z_MAX - RW).add(y), v3(-RW, 0.0, Z_MAX - RW).add(y), v3(-RW, 0.0, RW).add(y), v3(-g, 0.0, RW).add(y))
+    c.mesh.quad(v3(X_MAX + RW, 0.0, Z_MAX - RW).add(y), v3(X_MAX + g, 0.0, Z_MAX - RW).add(y), v3(X_MAX + g, 0.0, RW).add(y), v3(X_MAX + RW, 0.0, RW).add(y))
     for i in 0..22 {
         c.lamp(i.to_f32() * 32.0 + 8.0, -RW - 0.7, 0.0, i % 2 == 0)
-        if i < 14 {
+        if i > 0 && i < 13 {
             c.lamp(-RW - 0.7, i.to_f32() * 32.0 + 8.0, PI * 0.5, i % 2 == 0)
             c.lamp(X_MAX + RW + 0.7, i.to_f32() * 32.0 + 8.0, -PI * 0.5, i % 2 == 0)
         }
@@ -730,3 +735,291 @@ pub fn City.edges(mut c: City) {
         p0, p1: c.props.len().to_u32(),
     })
 }
+
+// ── expressway ring ─────────────────────────────────────────────────────────────────────────────
+
+/// Centre line of the two sweeping ends of the ring. `east` runs south to north past the docks;
+/// the west side runs north to south through the tunnel. Both start 50 m beyond the grid.
+pub fn ring_point(east: bool, t: f32) -> V3 {
+    let a = t * PI
+    let w = sinf(2.0 * PI * t)
+    let r = if east { 216.0 - 44.0 * w * w } else { 216.0 - 26.0 * sq(sinf(3.0 * PI * t)) * sinf(PI * t) }
+    let k: f32 = if east { 1.0 } else { -1.0 }
+    let c = if east { X_MAX + 50.0 } else { -50.0 }
+    v3(c + sinf(a) * r * k * 1.02, 0.0, 216.0 + cosf(a) * r * k)
+}
+pub const RING_N: u32 = 170
+pub const TUNNEL_A: f32 = 0.30
+pub const TUNNEL_B: f32 = 0.66
+
+fn ring_frame(east: bool, k: u32) -> (V3, V3) {
+    let t = k.to_f32() / RING_N.to_f32()
+    let p = ring_point(east, t)
+    let d = ring_point(east, t + 0.002).sub(ring_point(east, t - 0.002)).norm()
+    if k == 0 || k == RING_N { return (p, v3(0.0, 0.0, if east { if k == 0 { 1.0f32 } else { -1.0f32 } } else { if k == 0 { -1.0f32 } else { 1.0f32 } })) }
+    (p, v3(d.z, 0.0, -d.x))
+}
+
+fn City.strip(mut c: City, p0: V3, l0: V3, p1: V3, l1: V3, a: (f32, f32), b: (f32, f32), s0: f32, s1: f32, flat_uv: bool) {
+    let y = v3(0.0, 1.0, 0.0)
+    let q0 = p0.mad(l0, a.0).mad(y, a.1)
+    let q1 = p1.mad(l1, a.0).mad(y, a.1)
+    let q2 = p1.mad(l1, b.0).mad(y, b.1)
+    let q3 = p0.mad(l0, b.0).mad(y, b.1)
+    let n = q3.sub(q0).cross(q1.sub(q0)).norm()
+    let i = c.mesh.vert(q0, n, if flat_uv { a.0 } else { s0 }, if flat_uv { s0 } else { a.1 })
+    let _ = c.mesh.vert(q1, n, if flat_uv { a.0 } else { s1 }, if flat_uv { s1 } else { a.1 })
+    let _ = c.mesh.vert(q2, n, if flat_uv { b.0 } else { s1 }, if flat_uv { s1 } else { b.1 })
+    let _ = c.mesh.vert(q3, n, if flat_uv { b.0 } else { s0 }, if flat_uv { s0 } else { b.1 })
+    c.mesh.tri(i, i + 2, i + 1)
+    c.mesh.tri(i, i + 3, i + 2)
+}
+
+fn City.near_ring(c: City, x: f32, z: f32, east: bool, gap: f32) -> bool {
+    for k in 0..86 {
+        let p = ring_point(east, k.to_f32() / 85.0)
+        if sq(p.x - x) + sq(p.z - z) < gap * gap { return true }
+    }
+    false
+}
+
+/// Whether a point lies inside the D that the ring encloses beyond the grid.
+fn inside_ring(x: f32, z: f32, east: bool) -> bool {
+    let cx = if east { X_MAX + 50.0 } else { -50.0 }
+    let d = (sq(x - cx) + sq(z - 216.0)).sqrt()
+    d < 190.0
+}
+
+pub fn City.ring(mut c: City, east: bool) {
+    let first = c.mesh.i.len().to_u32()
+    let p0 = c.props.len().to_u32()
+    let k: f32 = if east { 1.0 } else { -1.0 }
+    let ex = if east { X_MAX } else { 0.0 }
+    // Ground under everything.
+    if east { c.mesh.tex(L_ASPHALT, 5, 0xffb8b4b0) } else { c.mesh.tex(L_GRASS, 6, 0xffffffff) }
+    for j in 0..14 {
+        for i in 0..8 {
+            let x0 = ex + k * (RW + i.to_f32() * 60.0)
+            let x1 = x0 + k * 60.0
+            let z0 = -90.0 + j.to_f32() * 39.0
+            let y: f32 = -0.05
+            let lo = fmin(x0, x1)
+            let hi = fmax(x0, x1)
+            c.mesh.quad(v3(lo, y, z0 + 39.0), v3(hi, y, z0 + 39.0), v3(hi, y, z0), v3(lo, y, z0))
+        }
+    }
+    // Short straights joining the grid to the sweep.
+    let s: f32 = 0.0
+    for q in 0..2 {
+        let z: f32 = if q == 0 { 0.0 } else { Z_MAX }
+        c.mesh.set(mat4b(M_ROAD, 1, 0, 0), 0xffffffff)
+        let a = v3(ex + k * RW, 0.0, z)
+        let b = v3(ex + k * 50.0, 0.0, z)
+        let l = v3(0.0, 0.0, -k)
+        c.strip(a, l, b, l, (8.0, 0.0), (-8.0, 0.0), 0.0, 42.5, true)
+        c.box_rail(a.add(v3(k * 6.0, 0.0, 0.0)), l, b, l, 0.0)
+    }
+    let last = ring_frame(east, 0)
+    for i in 1..RING_N + 1 {
+        let now = ring_frame(east, i)
+        let s1 = s + now.0.sub(last.0).length()
+        c.mesh.set(mat4b(M_ROAD, 1, 0, 0), 0xffffffff)
+        c.strip(last.0, last.1, now.0, now.1, (8.0, 0.0), (0.0, 0.0), s, s1, true)
+        c.strip(last.0, last.1, now.0, now.1, (0.0, 0.0), (-8.0, 0.0), s, s1, true)
+        c.box_rail(last.0, last.1, now.0, now.1, s)
+        let t = i.to_f32() / RING_N.to_f32()
+        if !east && t > TUNNEL_A && t <= TUNNEL_B {
+            c.tunnel(last.0, last.1, now.0, now.1, s, s1, i)
+        } else if i % 8 == 0 {
+            let e: f32 = if (i / 8) % 2 == 0 { 1.0 } else { -1.0 }
+            let q = now.0.mad(now.1, e * 9.2)
+            c.lamp(q.x, q.z, std.f32.atan2(-now.1.x * e, -now.1.z * e), !east)
+        }
+        // Chevron boards on the outside of the sweep.
+        if i % 5 == 2 && !(!east && t > TUNNEL_A - 0.02 && t < TUNNEL_B + 0.02) && i > 12 && i < RING_N - 12 {
+            let q = now.0.mad(now.1, -8.9)
+            c.props.push(Prop { kind: P_CHEVRON, p: v3(q.x, 0.0, q.z), yaw: std.f32.atan2(now.1.x, now.1.z), s: 1.0, v: 0.9 })
+        }
+        s = s1
+        last = now
+    }
+    if !east { c.portals() }
+    c.surroundings(east)
+    c.chunks.push(Chunk {
+        first, count: c.mesh.i.len().to_u32() - first, lo: v3(if east { X_MAX } else { -470.0 }, -3.0, -120.0), hi: v3(if east { X_MAX + 470.0 } else { 0.0 }, 90.0, 540.0),
+        p0, p1: c.props.len().to_u32(),
+    })
+}
+
+/// Concrete barriers along both edges of a ring segment.
+fn City.box_rail(mut c: City, p0: V3, l0: V3, p1: V3, l1: V3, s: f32) {
+    let len = p1.sub(p0).length()
+    for e in 0..2 {
+        let k: f32 = if e == 0 { 1.0 } else { -1.0 }
+        c.mesh.tex(L_CONCRETE, 6, 0xffd0ccc8)
+        let prof: [(f32, f32); 5] = [(8.02, 0.0), (8.10, 0.30), (8.26, 0.92), (8.44, 0.92), (8.66, 0.0)]
+        for q in 0..4 {
+            let a = (prof[q].0 * k, prof[q].1)
+            let b = (prof[q + 1].0 * k, prof[q + 1].1)
+            if e == 0 { c.strip(p0, l0, p1, l1, b, a, s, s + len, false) } else { c.strip(p0, l0, p1, l1, a, b, s, s + len, false) }
+        }
+        // Reflector line that catches headlights.
+        c.mesh.set(mat4b(M_GLOW, 46, 1, 0), if e == 0 { rgba(1.0, 0.25, 0.12, 1.0) } else { rgba(1.0, 0.92, 0.80, 1.0) })
+        let a: (f32, f32) = (8.235 * k, 0.78)
+        let b: (f32, f32) = (8.245 * k, 0.83)
+        let q0 = p0.lerp(p1, 0.30)
+        let q1 = p0.lerp(p1, 0.70)
+        if e == 0 { c.strip(q0, l0, q1, l1, b, a, s, s, false) } else { c.strip(q0, l0, q1, l1, a, b, s, s, false) }
+    }
+}
+
+fn City.tunnel(mut c: City, p0: V3, l0: V3, p1: V3, l1: V3, s0: f32, s1: f32, i: u32) {
+    // Tiled walls, dark vault, and a shell overhead.
+    let prof: [(f32, f32); 7] = [(9.6, 0.0), (9.6, 3.4), (8.6, 5.3), (0.0, 6.2), (-8.6, 5.3), (-9.6, 3.4), (-9.6, 0.0)]
+    for q in 0..6 {
+        if q == 0 || q == 5 { c.mesh.tex(L_PAVER, 14, 0xffe8e4d8) } else { c.mesh.tex(L_CONCRETE, 4, 0xff8c8a88) }
+        c.strip(p0, l0, p1, l1, prof[q + 1], prof[q], s0, s1, false)
+    }
+    c.mesh.tex(L_CONCRETE, 6, 0xffb0aca8)
+    c.strip(p0, l0, p1, l1, (9.6, 0.42), (8.4, 0.42), s0, s1, false)
+    c.strip(p0, l0, p1, l1, (-8.4, 0.42), (-9.6, 0.42), s0, s1, false)
+    c.mesh.tex(L_GRASS, 6, 0xffffffff)
+    c.strip(p0, l0, p1, l1, (24.0, 0.0), (12.0, 7.4), s0, s1, false)
+    c.strip(p0, l0, p1, l1, (12.0, 7.4), (-12.0, 7.4), s0, s1, false)
+    c.strip(p0, l0, p1, l1, (-12.0, 7.4), (-24.0, 0.0), s0, s1, false)
+    let y = v3(0.0, 1.0, 0.0)
+    let warm = v3(1.0, 0.52, 0.18)
+    for e in 0..2 {
+        let k: f32 = if e == 0 { 1.0 } else { -1.0 }
+        c.mesh.set(mat4b(M_GLOW, 215, 0, 0), rgba(1.0, 0.66, 0.32, 1.0))
+        let q0 = p0.lerp(p1, 0.12)
+        let q1 = p0.lerp(p1, 0.88)
+        c.strip(q0, l0, q1, l1, (8.0 * k + 0.16, 5.36), (8.0 * k - 0.16, 5.38), s0, s1, false)
+        c.mesh.set(mat4b(M_GLOW, 120, 0, 0), rgba(0.25, 0.75, 1.0, 1.0))
+        if e == 0 { c.strip(p0, l0, p1, l1, (9.56, 1.16), (9.56, 1.10), s0, s1, false) } else { c.strip(p0, l0, p1, l1, (-9.56, 1.10), (-9.56, 1.16), s0, s1, false) }
+        if i % 2 == 0 { c.lights.push(Light { p: p1.mad(l1, 7.0 * k).mad(y, 4.7), c: warm.scale(24.0), r: 17.0, roofed: true }) }
+    }
+    // The hill hides the sky from anything inside.
+    for u in 0..9 {
+        let q = p0.mad(l0, -12.0 + u.to_f32() * 3.0)
+        let a = ((q.x - HOX) / HC).to_i32()
+        let b = ((q.z - HOZ) / HC).to_i32()
+        if a >= 0 && b >= 0 && a < 420 && b < 200 { c.height[(b * 420 + a).to_u64()] = 7.4 }
+    }
+}
+
+fn City.portals(mut c: City) {
+    for e in 0..2 {
+        let t = if e == 0 { TUNNEL_A } else { TUNNEL_B }
+        let k = (t * RING_N.to_f32()).to_u32()
+        let f = ring_frame(false, k)
+        let p = f.0
+        let l = f.1
+        let d: f32 = if e == 0 { 1.0 } else { -1.0 }
+        let y = v3(0.0, 1.0, 0.0)
+        c.mesh.tex(L_STONE, 5, 0xffd8d4cc)
+        let inner: [(f32, f32); 7] = [(9.6, 0.0), (9.6, 3.4), (8.6, 5.3), (0.0, 6.2), (-8.6, 5.3), (-9.6, 3.4), (-9.6, 0.0)]
+        let outer: [(f32, f32); 7] = [(26.0, 0.0), (18.0, 5.5), (12.5, 8.6), (0.0, 8.6), (-12.5, 8.6), (-18.0, 5.5), (-26.0, 0.0)]
+        for q in 0..6 {
+            let a = p.mad(l, inner[q].0).mad(y, inner[q].1)
+            let b = p.mad(l, inner[q + 1].0).mad(y, inner[q + 1].1)
+            let o0 = p.mad(l, outer[q].0).mad(y, outer[q].1)
+            let o1 = p.mad(l, outer[q + 1].0).mad(y, outer[q + 1].1)
+            if d > 0.0 { c.mesh.quad(a, b, o1, o0) } else { c.mesh.quad(b, a, o0, o1) }
+        }
+        c.mesh.set(mat4b(M_GLOW, 190, 0, 0), rgba(1.0, 0.20, 0.10, 1.0))
+        let fw = v3(-l.z, 0.0, l.x).scale(-d)
+        for q in 0..6 {
+            let a = p.mad(l, inner[q].0 * 1.05).mad(y, inner[q].1 * 1.03).mad(fw, 0.06)
+            let b = p.mad(l, inner[q + 1].0 * 1.05).mad(y, inner[q + 1].1 * 1.03).mad(fw, 0.06)
+            c.mesh.tube(a, b, 0.045, 0.045, 6, false)
+        }
+        c.light(p.mad(y, 5.0).mad(fw, 3.0), v3(1.0, 0.25, 0.12).scale(26.0), 22.0)
+    }
+}
+
+/// Docks to the east, parkland to the west, and a skyline behind both.
+fn City.surroundings(mut c: City, east: bool) {
+    let k: f32 = if east { 1.0 } else { -1.0 }
+    let ex = if east { X_MAX } else { 0.0 }
+    if east {
+        // Stacked containers and sheds inside the sweep.
+        for q in 0..150 {
+            let x = X_MAX + c.rng.range(66.0, 225.0)
+            let z = c.rng.range(25.0, 408.0)
+            if inside_ring(x, z, true) && !c.near_ring(x, z, true, 27.0) {
+                let n = 1 + c.rng.pick(4)
+                let along = c.rng.chance(0.7)
+                let hx: f32 = if along { 6.05 } else { 1.22 }
+                let hz: f32 = if along { 1.22 } else { 6.05 }
+                let clash = false
+                for b in c.boxes { if x + hx + 1.0 > b.x0 && x - hx - 1.0 < b.x1 && z + hz + 1.0 > b.z0 && z - hz - 1.0 < b.z1 { clash = true } }
+                if !clash {
+                    for e in 0..n {
+                        let cols: [u32; 6] = [0xff2a3fb0, 0xffa86a28, 0xff3c8a4a, 0xff28a0d8, 0xff6a6460, 0xff2030a0]
+                        c.mesh.tex(L_METAL, 10, cols[c.rng.pick(6).to_u64()])
+                        let y0 = e.to_f32() * 2.6
+                        c.mesh.aabb(v3(x - hx, y0 + 0.02, z - hz), v3(x + hx, y0 + 2.58, z + hz), NO_BASE)
+                    }
+                    c.solid(x - hx, z - hz, x + hx, z + hz, n.to_f32() * 2.6)
+                }
+            }
+        }
+        // Two gantry cranes standing over the yard.
+        for q in 0..2 {
+            let x = X_MAX + 105.0 + q.to_f32() * 46.0
+            let z = 150.0 + q.to_f32() * 120.0
+            c.mesh.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.85, 0.30, 0.06, 1.0))
+            for e in 0..4 {
+                let a = x + (if e % 2 == 0 { -9.0f32 } else { 9.0f32 })
+                let b = z + (if e < 2 { -7.0f32 } else { 7.0f32 })
+                c.mesh.aabb(v3(a - 0.6, 0.0, b - 0.6), v3(a + 0.6, 38.0, b + 0.6), NO_BASE)
+            }
+            c.mesh.aabb(v3(x - 9.6, 24.0, z - 7.6), v3(x + 9.6, 25.4, z - 6.4), ALL)
+            c.mesh.aabb(v3(x - 9.6, 24.0, z + 6.4), v3(x + 9.6, 25.4, z + 7.6), ALL)
+            c.mesh.aabb(v3(x - 48.0, 37.0, z - 2.4), v3(x + 34.0, 39.2, z - 1.2), ALL)
+            c.mesh.aabb(v3(x - 48.0, 37.0, z + 1.2), v3(x + 34.0, 39.2, z + 2.4), ALL)
+            c.mesh.obox_line(v3(x - 9.0, 38.0, z), v3(x - 2.0, 54.0, z), 0.5)
+            c.mesh.obox_line(v3(x + 9.0, 38.0, z), v3(x - 2.0, 54.0, z), 0.5)
+            c.mesh.obox_line(v3(x - 2.0, 54.0, z), v3(x - 46.0, 39.0, z), 0.22)
+            c.mesh.set(mat4b(M_GLOW, 240, 3, q.to_u32() * 60), rgba(1.0, 0.08, 0.05, 1.0))
+            c.mesh.ball(v3(x - 2.0, 54.6, z), 0.45, 0.45, 0.45, 8)
+            c.mesh.ball(v3(x - 47.0, 39.8, z), 0.35, 0.35, 0.35, 8)
+            for e in 0..5 {
+                c.mesh.set(mat4b(M_GLOW, 230, 1, 0), rgba(0.95, 0.97, 1.0, 1.0))
+                c.mesh.aabb(v3(x - 40.0 + e.to_f32() * 14.0, 36.8, z - 1.0), v3(x - 38.8 + e.to_f32() * 14.0, 37.0, z + 1.0), ALL)
+            }
+            c.light(v3(x, 20.0, z), v3(0.9, 0.95, 1.0).scale(170.0), 46.0)
+        }
+    } else {
+        for q in 0..210 {
+            let x = -c.rng.range(62.0, 245.0)
+            let z = c.rng.range(20.0, 412.0)
+            if inside_ring(x, z, false) && !c.near_ring(x, z, false, 15.0) {
+                let a = c.rng.range(0.0, TAU)
+                let s = c.rng.range(0.9, 1.9)
+                c.prop(if q % 5 == 0 { P_BUSH } else { P_TREE }, x, -0.05, z, a, s)
+            }
+        }
+    }
+    // Skyline outside the ring.
+    for q in 0..58 {
+        let t = q.to_f32() / 57.0
+        let p = ring_point(east, t)
+        let d = p.sub(v3(ex + k * 50.0, 0.0, 216.0)).norm()
+        let off = c.rng.range(40.0, 64.0) + (if q % 2 == 0 { 30.0f32 } else { 0.0f32 })
+        let at = p.mad(d, off)
+        let w = c.rng.range(20.0, 32.0)
+        let e = c.rng.range(20.0, 30.0)
+        let b = Box2 { x0: at.x - w * 0.5, x1: at.x + w * 0.5, z0: at.z - e * 0.5, z1: at.z + e * 0.5, h: 10.0 }
+        let clash = b.z1 > SEA_Z - 14.0 || b.z0 > -14.0 && (if east { b.x0 < X_MAX + 60.0 } else { b.x1 > -60.0 })
+        for o in c.boxes { if b.x1 > o.x0 - 1.0 && b.x0 < o.x1 + 1.0 && b.z1 > o.z0 - 1.0 && b.z0 < o.z1 + 1.0 { clash = true } }
+        if !clash && !c.near_ring(at.x, at.z, east, 32.0) {
+            let h = if east { c.rng.range(14.0, 60.0) } else { c.rng.range(26.0, 120.0) }
+            let roll = c.rng.pick(4)
+            c.building(b, h, match roll { 0 => S_GLASS, 1 => S_GRID, 2 => S_DECO, _ => S_RIBBON }, 0, 0.4)
+        }
+    }
+}
+
+fn Mesh.obox_line(mut m: Mesh, a: V3, b: V3, r: f32) { m.tube(a, b, r, r, 6, false) }

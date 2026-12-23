@@ -44,9 +44,9 @@ fn crown(mut m: Mesh, c: V3, rx: f32, ry: f32, n: u32, s: f32, seed: u32) {
     }
 }
 
-pub fn build_props(mut m: Mesh) -> [Range; 12] {
-    let out: [Range; 12] = [Range {}; 12]
-    for k in 0..12 {
+pub fn build_props(mut m: Mesh) -> [Range; 16] {
+    let out: [Range; 16] = [Range {}; 16]
+    for k in 0..16 {
         let first = m.mark()
         prop_mesh(mut m, k.to_u32())
         out[k] = Range { first, count: m.mark() - first }
@@ -207,6 +207,73 @@ fn prop_mesh(mut m: Mesh, kind: u32) {
         m.quad_uv(v3(1.86, 0.5, -0.6), v3(1.86, 0.5, 0.6), v3(1.86, 2.3, 0.6), v3(1.86, 2.3, -0.6), 0.0, 0.0, 1.0, 1.0)
         m.tex(L_BARK, 24, 0xffa0b4d0)
         m.aabb(v3(-1.5, 0.44, -0.45), v3(1.3, 0.5, -0.1), ALL)
+        return
+    }
+    if kind == P_BARRIER {
+        // Twelve metres either side: concrete, scaffold, and a running arrow board pointing to +x.
+        m.tex(L_CONCRETE, 6, 0xffd8d4d0)
+        for k in 0..8 {
+            let x = -11.9 + k.to_f32() * 3.0
+            m.aabb(v3(x, 0.0, -0.32), v3(x + 2.9, 0.28, 0.32), ALL)
+            m.aabb(v3(x + 0.02, 0.28, -0.16), v3(x + 2.88, 0.92, 0.16), ALL)
+        }
+        m.tex(L_METAL, 14, 0xff3a3a3c)
+        for k in 0..7 { m.aabb(v3(-9.05 + k.to_f32() * 3.0, 0.9, -0.14), v3(-8.95 + k.to_f32() * 3.0, 2.75, -0.05), ALL) }
+        m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.10, 0.10, 0.11, 1.0))
+        m.aabb(v3(-10.4, 1.15, -0.05), v3(10.4, 2.70, 0.03), ALL)
+        m.set(mat4b(M_GLOW, 190, 6, 0), rgba(1.0, 0.13, 0.05, 1.0))
+        m.quad_uv(v3(-10.25, 1.25, 0.04), v3(10.25, 1.25, 0.04), v3(10.25, 2.60, 0.04), v3(-10.25, 2.60, 0.04), 0.0, 0.0, 15.2, 1.0)
+        return
+    }
+    if kind == P_CHEVRON {
+        m.tex(L_METAL, 14, 0xff3a3a3c)
+        m.aabb(v3(-0.05, 0.0, -0.1), v3(0.05, 1.0, 0.0), NO_BASE)
+        m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.10, 0.10, 0.11, 1.0))
+        m.aabb(v3(-1.0, 0.95, -0.05), v3(1.0, 2.35, 0.02), ALL)
+        m.set(mat4b(M_GLOW, 170, 6, 0), rgba(1.0, 0.13, 0.05, 1.0))
+        m.quad_uv(v3(-0.92, 1.03, 0.03), v3(0.92, 1.03, 0.03), v3(0.92, 2.27, 0.03), v3(-0.92, 2.27, 0.03), 0.0, 0.0, 1.5, 1.0)
+        return
+    }
+    if kind == P_GATE {
+        m.tex(L_METAL, 14, 0xff505054)
+        for k in 0..2 {
+            let x: f32 = if k == 0 { -9.6 } else { 9.6 }
+            m.aabb(v3(x - 0.7, 0.0, -0.7), v3(x + 0.7, 0.5, 0.7), ALL)
+            for e in 0..4 {
+                let a = x + (if e % 2 == 0 { -0.35f32 } else { 0.35f32 })
+                let b: f32 = if e < 2 { -0.35 } else { 0.35 }
+                m.tube(v3(a, 0.4, b), v3(a, 7.6, b), 0.05, 0.05, 6, false)
+            }
+            for e in 0..9 {
+                let y = 0.6 + e.to_f32() * 0.78
+                m.tube(v3(x - 0.35, y, 0.35), v3(x + 0.35, y + 0.78, 0.35), 0.028, 0.028, 5, false)
+                m.tube(v3(x - 0.35, y + 0.78, -0.35), v3(x + 0.35, y, -0.35), 0.028, 0.028, 5, false)
+            }
+        }
+        m.tube(v3(-9.9, 6.4, 0.35), v3(9.9, 6.4, 0.35), 0.05, 0.05, 6, false)
+        m.tube(v3(-9.9, 7.6, 0.35), v3(9.9, 7.6, 0.35), 0.05, 0.05, 6, false)
+        m.tube(v3(-9.9, 6.4, -0.35), v3(9.9, 6.4, -0.35), 0.05, 0.05, 6, false)
+        m.tube(v3(-9.9, 7.6, -0.35), v3(9.9, 7.6, -0.35), 0.05, 0.05, 6, false)
+        m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.05, 0.05, 0.06, 1.0))
+        m.aabb(v3(-6.6, 6.2, -0.45), v3(6.6, 7.85, -0.38), ALL)
+        m.set(mat4b(M_TEXT, 200, 0, 0), rgba(1.0, 0.24, 0.14, 1.0))
+        let w = text_width("VERMILION")
+        m.text("VERMILION", v3(w / 12.0, 6.55, -0.47), v3(-1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), 1.0)
+        m.set(mat4b(M_GLOW, 200, 0, 0), rgba(1.0, 0.95, 0.9, 1.0))
+        for k in 0..2 {
+            let y: f32 = if k == 0 { 6.24 } else { 7.76 }
+            m.aabb(v3(-6.55, y, -0.50), v3(6.55, y + 0.05, -0.46), ALL)
+        }
+        return
+    }
+    if kind == P_CONE {
+        m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.95, 0.30, 0.05, 1.0))
+        m.aabb(v3(-0.2, 0.0, -0.2), v3(0.2, 0.04, 0.2), ALL)
+        m.tube(v3(0.0, 0.04, 0.0), v3(0.0, 0.34, 0.0), 0.14, 0.085, 12, false)
+        m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.95, 0.95, 0.95, 1.0))
+        m.tube(v3(0.0, 0.34, 0.0), v3(0.0, 0.48, 0.0), 0.085, 0.055, 12, false)
+        m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.95, 0.30, 0.05, 1.0))
+        m.tube(v3(0.0, 0.48, 0.0), v3(0.0, 0.66, 0.0), 0.055, 0.025, 12, true)
         return
     }
     m.tex(L_METAL, 14, 0xff383838)

@@ -3,10 +3,10 @@
 /// surface, puddle, raindrop or wisp of fog from thousands of lamps with two texture reads.
 namespace vermilion
 
-pub const GX: u32 = 176
+pub const GX: u32 = 256
 pub const GZ: u32 = 128
 pub const GY: u32 = 12
-pub const GEX: f32 = 840.0
+pub const GEX: f32 = 1260.0
 pub const GEZ: f32 = 600.0
 
 fn cell_y(k: u32) -> f32 {
@@ -23,8 +23,8 @@ pub fn bake_lights(city: City) -> Bake {
     let sx = GEX / GX.to_f32()
     let sz = GEZ / GZ.to_f32()
     for l in city.lights {
-        let i0 = clampf((l.p.x - l.r - HOX) / sx, 0.0, 175.0).to_u32()
-        let i1 = clampf((l.p.x + l.r - HOX) / sx, 0.0, 175.0).to_u32()
+        let i0 = clampf((l.p.x - l.r - HOX) / sx, 0.0, 255.0).to_u32()
+        let i1 = clampf((l.p.x + l.r - HOX) / sx, 0.0, 255.0).to_u32()
         let j0 = clampf((l.p.z - l.r - HOZ) / sz, 0.0, 127.0).to_u32()
         let j1 = clampf((l.p.z + l.r - HOZ) / sz, 0.0, 127.0).to_u32()
         for j in j0..j1 + 1 {
@@ -40,7 +40,7 @@ pub fn bake_lights(city: City) -> Bake {
                         if d2 < l.r * l.r {
                             // Walk toward the lamp; tall cells in between block it.
                             let open: f32 = 1.0
-                            for s in 1..6 {
+                            for s in (if l.roofed { 6u32 } else { 1u32 })..6 {
                                 let t = s.to_f32() / 6.5
                                 if city.height_at(x + v.x * t, z + v.z * t) > y + v.y * t { open -= 0.34 }
                             }
