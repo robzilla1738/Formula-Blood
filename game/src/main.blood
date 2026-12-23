@@ -80,7 +80,14 @@ pub fn vm_step(h: u64, input: [f32]) -> u32 {
     g.camera(dt)
     g.stage_scene()
     g.interface()
-    g.r.draw(g.city, g.cam, g.focus, g.sky, g.t, fract(g.t / 24.0), g.look)
+    let sky = g.sky
+    if g.flash > 0.0 {
+        // A stroke flickers twice before it dies.
+        let k = g.flash * (0.55 + 0.45 * sinf(g.flash * 38.0))
+        sky.zen = sky.zen.add(v3(0.30, 0.36, 0.55).scale(k * 0.30))
+        sky.hor = sky.hor.add(v3(0.34, 0.38, 0.55).scale(k * 0.30))
+    }
+    g.r.draw(g.city, g.cam, g.focus, sky, g.t, fract(g.t / 24.0), g.look)
     g.r.g.c.len().to_u32()
 }
 

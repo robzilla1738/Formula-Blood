@@ -210,6 +210,10 @@ pub fn sky_at(hour: f32, cloud: f32, wet: f32, rain: f32) -> Sky {
     let low = smooth(0.42, 0.0, e)
     let zen = mixv(mixv(v3(0.09, 0.25, 0.66), v3(0.10, 0.14, 0.34), low), v3(0.0035, 0.0055, 0.0125), night)
     let hor = mixv(mixv(v3(0.42, 0.60, 0.86), v3(0.66, 0.40, 0.30), low), v3(0.010, 0.011, 0.017), night)
+    // The blue hour: violet over the water while the last light goes.
+    let dusk = smooth(-0.42, -0.16, e) * smooth(0.10, -0.06, e)
+    zen = zen.add(v3(0.020, 0.022, 0.095).scale(dusk))
+    hor = hor.add(v3(0.085, 0.020, 0.075).scale(dusk))
     let grey = v3(0.42, 0.46, 0.52).scale(mix(1.0, 0.024, night) * mix(1.0, 0.55, low))
     let over = cloud * 0.8
     let suncol = mixv(v3(1.0, 0.92, 0.78).scale(11.0), v3(1.0, 0.42, 0.13).scale(9.0), low).scale(smooth(-0.045, 0.06, e) * (1.0 - over * 0.9))
