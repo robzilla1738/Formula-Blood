@@ -2,7 +2,7 @@
 // replays the GPU command words Blood writes, and hands Blood's samples to the speakers.
 (async () => {
   const canvas = document.getElementById('c'), cover = document.getElementById('msg'), say = document.getElementById('say');
-  const v = '?' + (document.currentScript.src.split('?')[1] || ''), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const v = '?' + document.currentScript.dataset.v, wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // Start again by itself after a fault, but never in a circle: a third fault within a minute waits for a tap.
   const again = (why) => {
     console.warn('restarting:', why); let past = [];
@@ -10,12 +10,15 @@
     if (past.length < 2) location.reload(); else ask('Something went wrong. Tap to start again.');
   };
   const ask = (m) => { if (!cover.isConnected) document.body.append(cover); cover.style.opacity = 1; say.textContent = m; cover.onclick = () => location.reload(); };
+  // The host may want to check a visitor is a person. Only a page load can answer that, so a check in the middle of
+  // loading means loading again, not waiting for a file that will never come.
   // Any download gets three tries, and a stalled one is dropped rather than waited for.
   const get = async (f, ms = 15000) => {
     for (let k = 0; ; k++) {
       const stop = new AbortController(), t = setTimeout(() => stop.abort(), ms * (k + 1));
-      try { const r = await fetch(f + v, { signal: stop.signal }); if (!r.ok) throw Error(f + ' ' + r.status); return await r.arrayBuffer(); }
-      catch (err) { if (k === 2) throw err; await wait(300 * (k + 1)); } finally { clearTimeout(t); }
+      try { const r = await fetch(f + v, { signal: stop.signal }); if (r.headers.get('x-vercel-mitigated') === 'challenge') throw Object.assign(Error('visitor check'), { gate: true });
+        if (!r.ok) throw Error(f + ' ' + r.status); return await r.arrayBuffer(); }
+      catch (err) { if (k === 2 || err.gate) throw err; await wait(300 * (k + 1)); } finally { clearTimeout(t); }
     }
   };
   const download = get('formula.wasm'); download.catch(() => {});
@@ -183,7 +186,7 @@
   const fetchSound = () => {
     if (index || quiet) return;
     index = get('audio/index.json').then((b) => JSON.parse(new TextDecoder().decode(b)));
-    files = Promise.all([index, get('audio/clips.bin', 60000)]).then(([x, b]) => { let at = 0; return x.sizes.map((n) => b.slice(at, at += n)); }); files.catch(() => {});
+    files = Promise.all([index, get('audio/clips.bin', 60000)]).then(([x, b]) => { let at = 0; return x.sizes.map((n) => b.slice(at, at += n)); }); files.catch((err) => { if (err.gate && !audio) again(err.message); });
   };
   async function startAudio() {
     if (audio || quiet) return; audio = { state: 'starting' }; fetchSound();
@@ -191,13 +194,10 @@
       const ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' }); audio.ctx = ctx; ctx.resume();
       const opt = { outputChannelCount: [2], numberOfInputs: 0, processorOptions: { bytes: bytes.slice(0) } };
       let post, node;
-      for (const src of ['mixer.js' + v, null]) {
-        if (node || !ctx.audioWorklet) break;
-        try {
-          await ctx.audioWorklet.addModule(src || URL.createObjectURL(new Blob([await get('mixer.js')], { type: 'text/javascript' })));
-          node = new AudioWorkletNode(ctx, 'blood', opt); post = (m, t) => node.port.postMessage(m, t || []); audio.path = src ? 'worklet' : 'blob worklet';
-        } catch (err) { console.warn('worklet:', err.message); }
-      }
+      if (ctx.audioWorklet) try {
+        await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([document.getElementById('mixer').textContent], { type: 'text/javascript' })));
+        node = new AudioWorkletNode(ctx, 'blood', opt); post = (m, t) => node.port.postMessage(m, t || []); audio.path = 'worklet';
+      } catch (err) { console.warn('worklet:', err.message); }
       if (!node) {
         const m = new BloodMixer(bytes, ctx.sampleRate); node = ctx.createScriptProcessor(2048, 0, 2);
         node.onaudioprocess = (ev) => m.render(ev.outputBuffer.getChannelData(0), ev.outputBuffer.getChannelData(1)); post = (x) => m.take(x); audio.path = 'page';

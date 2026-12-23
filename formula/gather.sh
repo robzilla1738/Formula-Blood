@@ -15,4 +15,10 @@ done
 sed "s/}[[:space:]]*\$/, \"sizes\": [${sizes#,}]}/" audio/out/index.json > dist/audio/index.json
 # Names carry a fingerprint of the build, so browsers keep files for good and never mix two versions.
 v=$(cat release/formula.wasm web/*.js web/index.html dist/audio/index.json dist/audio/clips.bin | cksum | cut -d' ' -f1)
-sed "s/{v}/$v/g" web/index.html > dist/index.html
+# The page carries its own scripts: once it has arrived, the game itself is the only other file it needs to start.
+rm dist/*.js
+sed -e "s/{v}/$v/g" -e '/^{mixer.js}$/{r web/mixer.js
+d
+}' -e '/^{host.js}$/{r web/host.js
+d
+}' web/index.html > dist/index.html
