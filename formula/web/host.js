@@ -157,7 +157,7 @@
   let audio = null;
   const quiet = q.has('mute'), get = async (f) => { const r = await fetch(f); if (!r.ok) throw Error(f + ' ' + r.status); return r.arrayBuffer(); };
   const index = quiet ? null : get('audio/index.json').then((b) => JSON.parse(new TextDecoder().decode(b)));
-  const files = index && index.then((x) => x.clips.map((n) => get(`audio/${n}.mp3`).catch(() => null)));
+  const files = index && index.then((x) => x.clips.map((n) => n && get(`audio/${n}.mp3`).catch(() => null)));
   if (files) files.catch(() => {});
   async function startAudio() {
     if (audio || quiet) return; audio = { state: 'starting' };
@@ -219,8 +219,8 @@
   let cap = 1 << 22, cmd = e.blood_alloc(cap, 16) >>> 0;
   const h = e.vm_open(Number(q.get('seed') || 7) >>> 0, touch ? 1 : 0);
   // Winnings and cars survive a reload where the browser allows it.
-  const save = 'formula-blood.1';
-  try { const v = JSON.parse(localStorage.getItem(save)); if (v && v.length === 4) { new Uint32Array(e.memory.buffer, inPtr, 4).set(v); e.vm_restore(h, inPtr, 4); } } catch {}
+  const save = 'formula-blood.2';
+  try { const v = JSON.parse(localStorage.getItem(save)); if (v && v.length === 16) { new Uint32Array(e.memory.buffer, inPtr, 16).set(v); e.vm_restore(h, inPtr, 16); } } catch {}
   const sndPtr = e.blood_alloc(384, 16) >>> 0;
   let last = performance.now(), trapped = false;
   function resize() {
@@ -239,7 +239,7 @@
     if (n * 4 > cap) { e.blood_free(cmd, cap); cap = n * 5; cmd = e.blood_alloc(cap, 16) >>> 0; if (!cmd) fail('Out of memory.'); }
     n = e.vm_pull(h, cmd, cap >> 2) >>> 0;
     run(new Uint32Array(e.memory.buffer, cmd, n), new Float32Array(e.memory.buffer, cmd, n), n);
-    if (e.vm_save(h, inPtr, 4)) { try { localStorage.setItem(save, JSON.stringify([...new Uint32Array(e.memory.buffer, inPtr, 4)])); } catch {} }
+    if (e.vm_save(h, inPtr, 16)) { try { localStorage.setItem(save, JSON.stringify([...new Uint32Array(e.memory.buffer, inPtr, 16)])); } catch {} }
     if (audio && audio.track) { e.vm_sound(h, sndPtr, 96); const m = new Float32Array(e.memory.buffer, sndPtr, 96).slice(); audio.post(m); music(m[40], m[41], m[42]); }
   }
   window.vm = { e, h, frame, keys, pressed, touches, gl, canvas, audio: () => audio };

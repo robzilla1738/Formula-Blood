@@ -106,6 +106,10 @@ pub struct Track {
     pub pit: u64
     pub line: Vec<f32>
     pub v: Vec<f32>
+    /// The same with a quarter of the downforce missing: a damaged car, or one in dirty air.
+    pub slow: Vec<f32>
+    /// The grip those speeds were worked out for.
+    pub base: f32
     pub apex: Vec<u64>
     pub drs: Vec<(u64, u64)>
     pub lap: f32
@@ -128,7 +132,7 @@ pub fn Track.along_line(t: Track, i: u64) -> f32 {
 pub fn Track.none() -> Track {
     Track {
         id: 999, ds: 2.5, len: 1.0, p: [], d: [], n: [], k: [], bank: [], grade: [], crest: [], half: [], wall: [[], []], gravel: [[], []], tarmac: [[], []], kerb: [[], []],
-        pit: 1, line: [], v: [], apex: [], drs: [], lap: 0.0,
+        pit: 1, line: [], v: [], slow: [], base: 1.0, apex: [], drs: [], lap: 0.0,
     }
 }
 
@@ -457,7 +461,8 @@ pub fn Track.at(t: Track, i: u64) -> V3 {
 }
 
 /// The speed every metre of the line can carry: cornering first, then braking backwards and power forwards.
-pub fn Track.solve_speed(mut t: Track, grip: f32) {
+fn Track.speeds(t: Track, grip: f32, air: f32) -> Vec<f32> {
+    let df = DOWNFORCE * air
     let n = t.p.len()
     let mu = TYRE_MU * grip * 0.955
     let v: Vec<f32> = []
@@ -476,7 +481,7 @@ pub fn Track.solve_speed(mut t: Track, grip: f32) {
         let lean = -t.bank[i] * signf(kk[i])
         let g = 9.81 * (1.0 + lean / mu)
         // Load changes over crests and through dips.
-        let down = DOWNFORCE + t.crest[i]
+        let down = df + t.crest[i]
         let need = k - mu * down
         v.push(if need > 0.0001 { fmin((mu * g / need).sqrt(), 99.0) } else { 99.0 })
     }
@@ -485,7 +490,7 @@ pub fn Track.solve_speed(mut t: Track, grip: f32) {
             let i = n - 1 - q
             let j = (i + 1) % n
             let b = v[j]
-            let load = 9.81 + DOWNFORCE * b * b
+            let load = 9.81 + df * b * b
             let lat = sat(b * b * absf(kk[j]) / (mu * load))
             let a = mu * 0.90 * load * (1.0 - lat * lat * 0.94).sqrt() + DRAG * b * b + 9.81 * t.grade[i]
             v[i] = fmin(v[i], (b * b + 2.0 * fmax(a, 2.0) * t.ds).sqrt())
@@ -495,16 +500,21 @@ pub fn Track.solve_speed(mut t: Track, grip: f32) {
         for i in 0..n {
             let j = (i + 1) % n
             let b = v[i]
-            let load = 9.81 + DOWNFORCE * b * b
+            let load = 9.81 + df * b * b
             let lat = sat(b * b * absf(kk[i]) / (mu * load))
             let push = fmin(POWER / fmax(b, 12.0), mu * 0.56 * load * (1.0 - lat * lat * 0.92).sqrt())
             let a = push - DRAG * b * b - 9.81 * t.grade[i]
             v[j] = fmin(v[j], fmax(b * b + 2.0 * a * t.ds, 9.0).sqrt())
         }
     }
-    t.v = move v
+    v
+}
+pub fn Track.solve_speed(mut t: Track, grip: f32) {
+    t.base = grip
+    t.v = t.speeds(grip, 1.0)
+    t.slow = t.speeds(grip, 0.75)
     t.lap = 0.0
-    for i in 0..n { t.lap += t.ds / t.v[i] }
+    for x in t.v { t.lap += t.ds / x }
 }
 
 /// Numbers the corners and lays out the straights where the rear wing may open.

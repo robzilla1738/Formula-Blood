@@ -1,0 +1,882 @@
+/// The game around the race: menus and modes, controls, cameras, weather and tyre effects, the engineer.
+namespace formula
+
+pub const SPOT: V3 = V3 { x: 246.0, y: 0.0, z: 434.6 }
+pub const M_GARAGE: u32 = 0
+pub const M_LOAD: u32 = 1
+pub const M_GRID: u32 = 2
+pub const M_RACE: u32 = 3
+pub const M_DONE: u32 = 4
+
+pub const S_PRIX: u32 = 0
+pub const S_SEASON: u32 = 1
+pub const S_TRIAL: u32 = 2
+
+pub const GRID_SHOW: f32 = 10.0
+
+@derive(Copy)
+pub struct Puff { pub p: V3, pub v: V3, pub c: V3, pub size: f32, pub grow: f32, pub life: f32, pub max: f32, pub a: f32, pub kind: u32, pub fall: f32 }
+
+/// This frame's controls, whatever device they came from.
+@derive(Copy)
+pub struct Pad {
+    pub steer: f32 = 0.0, pub gas: f32 = 0.0, pub brake: f32 = 0.0, pub boost: bool = false, pub wing: bool = false, pub look_back: bool = false, pub analog: bool = false,
+    pub left: bool = false, pub right: bool = false, pub up: bool = false, pub down: bool = false, pub ok: bool = false, pub back: bool = false,
+    pub view: bool = false, pub reset: bool = false, pub quit: bool = false, pub pit: bool = false, pub level: bool = false, pub aid: bool = false, pub kind: bool = false,
+    /// A fresh press at this canvas position, or -1.
+    pub tx: f32 = -1.0, pub ty: f32 = -1.0,
+}
+/// A sound to play once: which clip, how loud, where.
+@derive(Copy)
+pub struct Cue { pub clip: u32, pub gain: f32, pub pan: f32, pub rate: f32 }
+
+pub struct Game {
+    pub r: Render
+    pub w: World
+    pub track: Track
+    pub race: Race
+    pub stage: u32
+    pub cam: Cam
+    pub focus: V3
+    pub sky: Sky
+    pub look: Look
+    pub t: f32
+    pub free: bool
+    pub auto: bool
+    pub mode: u32
+    pub clock: f32
+    pub rng: Rng
+    pub touch: bool
+    pub pad: Pad
+    pub ids: [f32; 6]
+    pub stick: f32
+    pub stick_x: f32
+    pub turn: f32
+    // Choices.
+    pub team: u32
+    pub circuit: u32
+    pub session: u32
+    pub level: u32
+    pub assist: u32
+    pub built: u32
+    pub outlines: Vec<Vec<V3>>
+    pub map: Vec<V3>
+    // Season.
+    pub round: u32
+    pub points: [u32; 20]
+    pub grid_from: u32
+    pub best: [u32; 5]
+    pub dirty: bool
+    pub gained: u32
+    pub record: bool
+    // On track.
+    pub view: u32
+    pub cam_yaw: f32
+    pub shake: f32
+    pub tv: u64
+    pub tv_t: f32
+    pub paused: bool
+    pub puffs: Vec<Puff>
+    pub skid_at: u64
+    pub trace: Vec<f32>
+    pub trace_best: Vec<f32>
+    pub trace_lap: i32
+    pub delta: f32
+    pub was_place: u32
+    pub was_lap: i32
+    pub was_lights: u32
+    pub was_gear: u32
+    pub was_best: f32
+    pub was_wing: bool
+    pub said: u32
+    pub note: str
+    pub note_t: f32
+    pub note_c: u32
+    pub cues: Vec<Cue>
+    pub pass: [f32; 20]
+    pub pop_t: f32
+    pub hit_t: f32
+    pub was_gas: f32
+}
+
+pub fn Game.new(seed: u32, mobile: bool) -> Game {
+    Game {
+        r: Render.new(mobile), w: World.new(), track: Track.none(), race: Race.none(), stage: 0, cam: Cam { p: v3(0.0, 2.0, 0.0), f: v3(0.0, 0.0, 1.0), up: v3(0.0, 1.0, 0.0), fov: 1.0 },
+        focus: V3 {}, sky: sky_indoor(), look: Look {}, t: 0.0, free: false, auto: false, mode: M_GARAGE, clock: 0.0, rng: Rng { s: seed * 977 + 13 }, touch: mobile, pad: Pad {}, ids: [0.0; 6], stick: 0.0, stick_x: 0.0, turn: 0.0,
+        team: 0, circuit: 0, session: S_PRIX, level: 1, assist: 0, built: 99, outlines: [], map: [], round: 0, points: [0; 20], grid_from: 10, best: [0; 5], dirty: false, gained: 0, record: false,
+        view: 0, cam_yaw: 0.0, shake: 0.0, tv: 0, tv_t: 0.0, paused: false, puffs: [], skid_at: 0, trace: [], trace_best: [], trace_lap: 0, delta: 0.0, was_place: 0, was_lap: 0, was_lights: 0, was_gear: 0, was_best: 0.0, was_wing: false,
+        said: 0, note: "", note_t: 0.0, note_c: 0, cues: [], pass: [999.0; 20], pop_t: 0.0, hit_t: 0.0, was_gas: 0.0,
+    }
+}
+
+// ── input ───────────────────────────────────────────────────────────────────────────────────────
+
+fn held(a: [f32], k: u64) -> bool { a[8 + k] > 0.0 }
+fn fresh(a: [f32], k: u64) -> bool { a[8 + k] > 1.5 }
+pub fn unit(w: u32, h: u32) -> f32 { fmin(w.to_f32() / (if w > h { 1180.0f32 } else { 620.0f32 }), h.to_f32() / (if w > h { 640.0f32 } else { 1050.0f32 })) }
+
+/// Centre and radius of a touch button: 0 brake, 1 battery, 2 wing, 3 pit, 4 view, 5 pause.
+pub fn touch_button(k: u32, w: f32, h: f32, u: f32) -> (f32, f32, f32) {
+    let y0 = if w > h { 0.0f32 } else { 40.0f32 * u }
+    match k {
+        0 => (w - 100.0 * u, h - y0 - 105.0 * u, 74.0 * u), 1 => (w - 252.0 * u, h - y0 - 78.0 * u, 50.0 * u), 2 => (w - 232.0 * u, h - y0 - 200.0 * u, 46.0 * u)
+        3 => (w - 72.0 * u, h - y0 - 240.0 * u, 36.0 * u), 4 => (w - 96.0 * u, 34.0 * u, 22.0 * u), _ => (w - 40.0 * u, 34.0 * u, 22.0 * u)
+    }
+}
+
+pub fn Game.read_input(mut g: Game, a: [f32]) {
+    let p = Pad {}
+    let l: f32 = if held(a, 1) || held(a, 5) { 1.0 } else { 0.0 }
+    let r: f32 = if held(a, 3) || held(a, 7) { 1.0 } else { 0.0 }
+    p.steer = l - r
+    p.gas = if held(a, 0) || held(a, 4) { 1.0 } else { 0.0 }
+    p.brake = if held(a, 2) || held(a, 6) { 1.0 } else { 0.0 }
+    p.wing = held(a, 8)
+    p.boost = held(a, 9) || held(a, 11)
+    p.look_back = held(a, 13)
+    p.left = fresh(a, 1) || fresh(a, 5)
+    p.right = fresh(a, 3) || fresh(a, 7)
+    p.up = fresh(a, 0) || fresh(a, 4)
+    p.down = fresh(a, 2) || fresh(a, 6)
+    p.ok = fresh(a, 17) || fresh(a, 8) && g.mode != M_RACE
+    p.back = fresh(a, 18)
+    p.view = fresh(a, 12)
+    p.reset = fresh(a, 14)
+    p.level = fresh(a, 14)
+    p.aid = fresh(a, 15)
+    p.kind = fresh(a, 10)
+    p.quit = fresh(a, 19)
+    p.pit = fresh(a, 20)
+    // Gamepad.
+    if absf(a[30]) > 0.08 {
+        let x = (absf(a[30]) - 0.08) / 0.92
+        p.steer = -signf(a[30]) * x * (0.55 + 0.45 * x)
+        p.analog = true
+    }
+    p.gas = fmax(p.gas, a[34])
+    p.brake = fmax(p.brake, a[35])
+    let m = a[36].to_u32()
+    if m & 1 != 0 { p.boost = true }
+    if m & 4 != 0 || m & 32 != 0 { p.wing = true }
+    if m & 16 != 0 { p.look_back = true }
+    // Touches and mouse presses share one path: (id, x, y) in 0..1.
+    let w = g.r.w.to_f32()
+    let h = g.r.h.to_f32()
+    let u = unit(g.r.w, g.r.h)
+    let now: [f32; 6] = [0.0; 6]
+    let thumb = false
+    for k in 0..6 {
+        let id = a[40 + k * 3]
+        now[k] = id
+        if id > 0.0 {
+            let x = a[41 + k * 3] * w
+            let y = a[42 + k * 3] * h
+            let new_ = true
+            for o in 0..6 { if g.ids[o] == id { new_ = false } }
+            if new_ {
+                p.tx = x
+                p.ty = y
+            }
+            if g.mode == M_RACE && g.touch {
+                if x < w * 0.45 && y > h * 0.22 {
+                    if new_ || g.stick != id {
+                        g.stick = id
+                        g.stick_x = x
+                    }
+                    thumb = true
+                    let d = (g.stick_x - x) / (88.0 * u)
+                    p.steer = clampf(d * (0.45 + 0.55 * absf(d)), -1.0, 1.0)
+                    p.analog = true
+                    // The anchor trails the thumb so reversing direction is immediate.
+                    if absf(d) > 1.05 { g.stick_x = x + signf(d) * 88.0 * u * 1.05 }
+                }
+                for b in 0u32..6 {
+                    let q = touch_button(b, w, h, u)
+                    if sq(x - q.0) + sq(y - q.1) < sq(q.2 * 1.16) {
+                        match b {
+                            0 => { p.brake = 1.0 }
+                            1 => { p.boost = true }
+                            2 => { p.wing = true }
+                            3 => { if new_ { p.pit = true } }
+                            4 => { if new_ { p.view = true } }
+                            _ => { if new_ { p.back = true } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !thumb { g.stick = 0.0 }
+    g.ids = now
+    if g.touch && p.brake < 0.5 { p.gas = 1.0 }
+    g.pad = p
+}
+pub fn inside_box(p: Pad, b: (f32, f32, f32, f32)) -> bool { p.tx >= b.0 && p.tx <= b.0 + b.2 && p.ty >= b.1 && p.ty <= b.1 + b.3 }
+
+// ── modes ───────────────────────────────────────────────────────────────────────────────────────
+
+/// Builds the chosen circuit and hands it to the renderer.
+pub fn Game.go(mut g: Game, id: u32) {
+    let v = venue(id)
+    if g.built != id {
+        g.track = Track.none()
+        g.track.build(id)
+        g.w = World.new()
+        g.w.build(g.track)
+        g.r.g.buffer_u32(1, 0, g.w.mesh.v)
+        g.r.g.buffer_u32(2, 1, g.w.mesh.i)
+        g.r.g.vao(1, 1, 2, 32, MESH_ATTRS)
+        g.w.mesh.v = []
+        g.w.mesh.i = []
+        if v.hour > 19.0 {
+            let b = bake_lights(g.w)
+            upload_bake(mut g.r.g, g.w, b, TX_GRID, TX_GDIR)
+        } else { upload_open(mut g.r.g, TX_GRID, TX_GDIR) }
+        g.built = id
+        g.map = []
+        let n = g.track.p.len()
+        let step = n / 150 + 1
+        let i: u64 = 0
+        while i < n {
+            g.map.push(g.track.p[i])
+            i += step
+        }
+    }
+    g.track.solve_speed(rubber(if v.wet > 0.8 { C_WET } else if v.wet > 0.35 { C_INTER } else { C_MEDIUM }, v.wet))
+    g.sky = sky_at(v.hour, v.cloud, v.wet, v.rain)
+    g.r.set.lap = g.track.len
+    g.r.set.scape = id
+    g.r.set.sea = id == B_BASTION
+    g.r.set.pits = if g.track.pit == 0 { 1.0 } else { -1.0 }
+    g.r.far_at = v3(9999.0, 0.0, 0.0)
+    g.r.cut = true
+    g.r.indoor = false
+    g.r.skids.clear()
+}
+
+pub fn Game.level_of(g: Game) -> f32 { match g.level { 0 => 0.905, 1 => 0.950, 2 => 0.975, _ => 0.995 } }
+
+/// Puts the field on the grid.
+pub fn Game.start(mut g: Game) {
+    let v = venue(g.circuit)
+    let me = g.team * 2
+    // Rough qualifying: ability and a little luck, with a place kept for the player.
+    let time: [f32; 20] = [0.0; 20]
+    for k in 0..20 { time[k] = skill(k.to_u32()) + g.rng.range(-0.006, 0.006) }
+    let mine: u32 = if g.session == S_SEASON && g.round > 0 { clampf(g.grid_from.to_f32(), 2.0, 16.0).to_u32() } else { 9 }
+    let order: Vec<u32> = []
+    let used: u32 = 1u32 << me
+    for place in 0u32..20 {
+        if place == mine - 1 {
+            order.push(me)
+        } else {
+            let b: u32 = 0
+            let top: f32 = -1.0
+            for k in 0u32..20 {
+                if (used >> k) & 1 == 0 && time[k.to_u64()] > top {
+                    top = time[k.to_u64()]
+                    b = k
+                }
+            }
+            used = used | (1u32 << b)
+            order.push(b)
+        }
+    }
+    let solo = g.session == S_TRIAL
+    g.race.line_up(g.track, me, order, if solo { 99 } else { v.laps }, v.wet, g.level_of(), solo, g.rng.next())
+    g.race.t = -(6.4 + g.race.hold)
+    g.mode = if solo { M_RACE } else { M_GRID }
+    if solo { g.race.t = -3.4 }
+    g.clock = 0.0
+    g.paused = false
+    g.puffs.clear()
+    g.r.skids.clear()
+    g.trace = Vec.filled(g.track.p.len(), 0.0f32)
+    g.trace_best = []
+    g.trace_lap = 0
+    g.delta = 0.0
+    g.was_place = 0
+    g.was_lap = 0
+    g.was_lights = 0
+    g.was_best = 0.0
+    g.said = 0
+    g.note_t = 0.0
+    g.shake = 0.0
+    g.turn = 0.0
+    g.record = false
+    g.gained = 0
+    g.cam_yaw = g.race.cars[0].car.yaw
+    g.pass = [999.0; 20]
+    g.r.cut = true
+}
+
+pub fn Game.to_garage(mut g: Game) {
+    g.mode = M_GARAGE
+    g.clock = 0.0
+    g.paused = false
+    g.sky = sky_indoor()
+    g.puffs.clear()
+    g.r.skids.clear()
+    g.r.cut = true
+    if g.session == S_SEASON { g.circuit = g.round % 5 }
+}
+
+/// A line from the engineer; `c` picks its colour.
+pub fn Game.say(mut g: Game, s: str, c: u32) {
+    g.note = s.clone()
+    g.note_t = 3.6
+    g.note_c = c
+}
+
+fn Game.finish(mut g: Game) {
+    g.mode = M_DONE
+    g.clock = 0.0
+    g.tv_t = 0.0
+    let d = g.race.cars[0]
+    g.cue(if d.place <= 3 { CL_WIN } else { CL_LOSE }, 1, 0.8, 0.0)
+}
+/// Runs the unfinished cars home and shares out the points.
+fn Game.settle(mut g: Game) {
+    if g.race.over { return }
+    g.race.over = true
+    for i in 0..g.race.cars.len() {
+        let d = g.race.cars[i]
+        if d.done <= 0.0 {
+            let left_ = (g.race.laps + 1).to_f32() * g.track.len - d.dist
+            g.race.cars[i].done = g.race.t + fmax(left_, 0.0) / (g.track.len / fmax(g.track.lap, 1.0) * 0.95)
+        }
+    }
+    g.race.order(g.track)
+    g.gained = points_for(g.race.cars[0].place)
+    g.grid_from = g.race.cars[0].place
+    if g.session == S_SEASON {
+        for d in g.race.cars { g.points[d.who.to_u64()] += points_for(d.place) }
+        g.round += 1
+        g.dirty = true
+    }
+}
+/// Position in the season table.
+pub fn Game.standing(g: Game, who: u32) -> u32 {
+    let n: u32 = 1
+    for k in 0..20 { if g.points[k] > g.points[who.to_u64()] || g.points[k] == g.points[who.to_u64()] && k.to_u32() < who { n += 1 } }
+    n
+}
+
+pub fn Game.update(mut g: Game, dt: f32) {
+    g.clock += dt
+    g.note_t = fmax(g.note_t - dt, 0.0)
+    if g.mode == M_GARAGE {
+        g.menu()
+        return
+    }
+    if g.mode == M_LOAD {
+        // One frame shows the card, the next does the work.
+        if g.clock > 0.12 {
+            g.go(g.circuit)
+            g.start()
+        }
+        return
+    }
+    if g.pad.back && g.mode == M_RACE {
+        g.paused = !g.paused
+        g.cue(CL_MOVE, 1, 0.7, 0.0)
+    }
+    if g.paused {
+        let w = g.r.w.to_f32()
+        let h = g.r.h.to_f32()
+        let u = unit(g.r.w, g.r.h)
+        if g.pad.ok || inside_box(g.pad, pause_box(0, w, h, u)) { g.paused = false }
+        if inside_box(g.pad, pause_box(1, w, h, u)) || g.pad.reset {
+            g.start()
+            return
+        }
+        if g.pad.quit || inside_box(g.pad, pause_box(2, w, h, u)) { g.to_garage() }
+        return
+    }
+    if g.mode == M_GRID {
+        if g.clock > GRID_SHOW || g.clock > 0.5 && (g.pad.ok || g.pad.tx >= 0.0) {
+            g.mode = M_RACE
+            g.clock = 0.0
+            g.r.cut = true
+        }
+        g.race.step(g.track, Pedals {}, true, 0.0001)
+        g.race.t = -(6.4 + g.race.hold)
+        return
+    }
+    if g.mode == M_DONE {
+        g.race.step(g.track, Pedals {}, true, dt)
+        g.effects(dt)
+        let all = true
+        for d in g.race.cars { if d.done <= 0.0 { all = false } }
+        if all || g.clock > 9.0 { g.settle() }
+        if g.clock > 1.2 && (g.pad.ok || g.pad.back || g.pad.tx >= 0.0) {
+            g.settle()
+            g.cue(CL_OK, 1, 0.8, 0.0)
+            g.to_garage()
+        }
+        return
+    }
+    if g.pad.quit {
+        g.to_garage()
+        return
+    }
+    if g.pad.view {
+        g.view = (g.view + 1) % 4
+        g.r.cut = true
+    }
+    if g.pad.aid {
+        g.assist = (g.assist + 1) % 3
+        g.dirty = true
+        g.say(joined("ASSISTS: ", assist_name(g.assist)), 0)
+    }
+    if g.pad.reset && g.race.t > 0.0 {
+        let at = g.race.cars[0].car.at
+        g.race.cars[0].car.place_on(g.track, at, 0.0)
+        g.race.cars[0].pit = 0
+        g.r.cut = true
+    }
+    if g.pad.pit && g.race.cars[0].pit < 2 && !g.race.solo {
+        g.race.cars[0].pit = 1 - g.race.cars[0].pit
+        g.say(if g.race.cars[0].pit == 1 { "BOX THIS LAP. TYRES ARE READY." } else { "STAY OUT. STAY OUT." }, 1)
+        g.cue(CL_MOVE, 1, 0.8, 0.0)
+    }
+    let was_t = g.race.t
+    g.race.step(g.track, g.pedals(dt), g.auto, dt)
+    // Lights: five, a second apart, then a wait nobody can predict.
+    let t = g.race.t
+    let hold = if g.race.solo { 0.4 } else { g.race.hold }
+    g.race.lights = if t >= 0.0 { 0 } else { clampf((t + hold + (if g.race.solo { 3.0f32 } else { 5.0f32 })) / (if g.race.solo { 0.6f32 } else { 1.0f32 }) + 1.0, 0.0, 5.0).to_u32() }
+    if g.race.lights > g.was_lights { g.cue(CL_COUNT, 1, 0.9, 0.0) }
+    if was_t < 0.0 && t >= 0.0 { g.cue(CL_GO, 1, 1.0, 0.0) }
+    g.was_lights = g.race.lights
+    g.calls()
+    g.lap_trace()
+    g.effects(dt)
+    g.noises(dt)
+    let me = g.race.cars[0]
+    g.shake = damp(fmax(g.shake, me.car.shake * sat(me.car.speed() / 50.0) * 0.32), 0.0, 6.0, dt)
+    if me.done > 0.0 { g.finish() }
+}
+pub fn assist_name(k: u32) -> str { match k { 0 => "FULL", 1 => "BRAKING", _ => "OFF" } }
+pub fn level_name(k: u32) -> str { match k { 0 => "ROOKIE", 1 => "PRO", 2 => "ELITE", _ => "LEGEND" } }
+pub fn pause_box(k: u32, w: f32, h: f32, u: f32) -> (f32, f32, f32, f32) { (w * 0.5 - 150.0 * u, h * 0.5 - 60.0 * u + k.to_f32() * 62.0 * u, 300.0 * u, 52.0 * u) }
+
+/// Turns the player's controls into wheel angle and pedals, with as much help as was asked for.
+fn Game.pedals(mut g: Game, dt: f32) -> Pedals {
+    let d = g.race.cars[0]
+    let c = d.car
+    let p = g.pad
+    // A key is all or nothing; hands are not.
+    if p.analog { g.turn = p.steer } else {
+        let away = g.turn * p.steer < 0.0 || p.steer == 0.0
+        g.turn = toward(g.turn, p.steer, dt * (if away { 7.5f32 } else { 3.4f32 }))
+    }
+    let steer = c.hands(g.turn, g.race.wet)
+    let out = Pedals { steer, gas: p.gas, brake: p.brake, boost: p.boost, wing: p.wing }
+    if g.assist < 2 && c.speed() > 3.0 {
+        let line = g.track.line[c.at]
+        let q = c.pilot(g.track, clampf(c.lat - line, -8.0, 8.0), 0.985, g.race.wet)
+        if q.brake > 0.10 && p.brake < 0.3 {
+            out.brake = fmax(p.brake, q.brake)
+            out.gas = 0.0
+        }
+        if g.assist == 0 {
+            let on = absf(c.lat) < g.track.half[c.at] + 2.0
+            if on { out.steer = mix(steer, q.steer, 0.62 * (1.0 - 0.60 * absf(g.turn))) }
+            if d.wing { out.wing = true }
+        }
+    }
+    out
+}
+
+/// What the engineer tells the driver.
+fn Game.calls(mut g: Game) {
+    let d = g.race.cars[0]
+    let t = g.race.t
+    if t < 0.0 { return }
+    if g.was_place == 0 { g.was_place = d.place }
+    if g.race.best > 0.0 && (g.was_best == 0.0 || g.race.best < g.was_best - 0.0001) {
+        g.was_best = g.race.best
+        if g.race.best_who == 0 && d.lap > 1 {
+            let k = g.circuit.to_u64()
+            let ms = (d.last * 1000.0).to_u32()
+            if g.best[k] == 0 || ms < g.best[k] {
+                g.best[k] = ms
+                g.dirty = true
+                g.record = true
+                g.say("NEW LAP RECORD. SUPERB.", 2)
+            } else { g.say("FASTEST LAP OF THE RACE.", 2) }
+            g.cue(CL_LAP, 1, 0.8, 0.0)
+        }
+    }
+    if d.lap != g.was_lap {
+        if d.lap > 1 && g.note_t < 2.5 {
+            if !g.race.solo && d.lap == g.race.laps { g.say("LAST LAP. EVERYTHING YOU HAVE.", 1) } else if d.lap == 2 && !g.race.solo && g.race.wet < 0.3 { g.say("WING IS ENABLED. STAY WITHIN A SECOND.", 1) } else { g.say(joined("LAP TIME ", clock_text(d.last)), 0) }
+        }
+        g.was_lap = d.lap
+    }
+    if t > 14.0 && d.place != g.was_place && g.note_t <= 0.0 && !g.race.solo {
+        g.say(if d.place < g.was_place { if d.place == 1 { "YOU LEAD THE RACE." } else { joined("GOOD MOVE. THAT IS P", number(d.place)) } } else { joined("WE LOST ONE. P", number(d.place)) }, if d.place < g.was_place { 2 } else { 0 })
+        g.was_place = d.place
+    }
+    if d.car.damage > 0.35 && g.said & 1 == 0 {
+        g.said = g.said | 1
+        g.say("WING DAMAGE. THINK ABOUT BOXING.", 3)
+    }
+    if d.car.wear > 0.68 && g.said & 2 == 0 {
+        g.said = g.said | 2
+        g.say("TYRES ARE GOING OFF. BOX WHEN READY.", 3)
+    }
+    if d.pit == 3 && g.said & 4 == 0 {
+        g.said = g.said | 4
+        g.say("HOLD IT THERE", 0)
+    }
+    if d.pit == 4 && g.said & 8 == 0 {
+        g.said = g.said | 8
+        g.said = g.said & 4294967292
+        g.say("GO GO GO", 2)
+        g.cue(CL_GO, 1, 0.6, 0.0)
+    }
+    if d.pit == 0 { g.said = g.said & 4294967283 }
+}
+
+/// Remembers when each metre was passed so the clock can say how this lap compares.
+fn Game.lap_trace(mut g: Game) {
+    let d = g.race.cars[0]
+    if d.lap != g.trace_lap {
+        if d.lap > 1 && (g.trace_best.len() == 0 || d.last <= d.best + 0.0005) { g.trace_best = g.trace.clone() }
+        g.trace = Vec.filled(g.track.p.len(), 0.0f32)
+        g.trace_lap = d.lap
+    }
+    let i = d.car.at
+    if i < g.trace.len() {
+        if g.trace[i] == 0.0 { g.trace[i] = d.lap_t }
+        if g.trace_best.len() > i && g.trace_best[i] > 0.0 { g.delta = d.lap_t - g.trace_best[i] }
+    }
+}
+
+// ── effects ─────────────────────────────────────────────────────────────────────────────────────
+
+fn Game.puff(mut g: Game, q: Puff) { if g.puffs.len() < (if g.r.mobile { 420u64 } else { 1100u64 }) { g.puffs.push(q) } }
+
+fn Game.effects(mut g: Game, dt: f32) {
+    let eye = g.cam.p
+    let wet = g.sky.wet
+    let pale = mix(0.80, 0.42, g.sky.night)
+    for i in 0..g.race.cars.len() {
+        let c = g.race.cars[i].car
+        let speed = absf(c.speed())
+        let far = c.p.sub(eye).len2()
+        let f = c.fwd()
+        let l = c.left()
+        if far < 40000.0 && g.race.cars[i].pit < 2 {
+            for e in 0..4 {
+                let sx: f32 = if e % 2 == 0 { 0.80 } else { -0.80 }
+                let at = c.p.mad(l, sx).mad(f, if e < 2 { 1.8f32 } else { -1.8f32 })
+                let burn = c.slide[e]
+                let under = c.under[e]
+                if burn > 0.10 && wet < 0.4 && under >= G_TARMAC && g.rng.f() < burn * dt * 90.0 {
+                    let k = g.rng.range(0.85, 1.0) * pale
+                    g.puff(Puff { p: at.add(v3(0.0, 0.14, 0.0)), v: c.v.scale(0.25).add(v3(g.rng.range(-0.8, 0.8), g.rng.range(0.4, 1.5), g.rng.range(-0.8, 0.8))), c: v3(k, k, k), size: 0.32, grow: g.rng.range(1.4, 2.6), life: 0.0, max: g.rng.range(0.8, 1.8), a: 0.40 * burn, kind: 1, fall: 0.0 })
+                }
+                if burn > 0.14 && speed > 4.0 && under >= G_TARMAC && far < 10000.0 {
+                    let mark = Skid { p: at, f: c.v.norm(), half: fmax(speed * dt * 0.6, 0.05), a: burn * mix(0.55, 0.12, wet) }
+                    if g.r.skids.len() < 1000 { g.r.skids.push(mark) } else {
+                        g.skid_at = (g.skid_at + 1) % 1000
+                        g.r.skids[g.skid_at] = mark
+                    }
+                }
+                // Gravel and turf thrown up behind.
+                if under < G_TARMAC && speed > 7.0 && g.rng.f() < dt * speed * 1.1 {
+                    let stone = under == G_GRAVEL
+                    let col = if stone { v3(0.62, 0.52, 0.38) } else if wet > 0.3 { v3(0.16, 0.12, 0.07) } else { v3(0.38, 0.32, 0.18) }
+                    g.puff(Puff { p: at.add(v3(0.0, 0.12, 0.0)), v: c.v.scale(0.34).add(v3(g.rng.range(-1.5, 1.5), g.rng.range(1.0, 3.6), g.rng.range(-1.5, 1.5))), c: col.scale(pale * 1.1), size: 0.28, grow: g.rng.range(1.6, 3.4), life: 0.0, max: g.rng.range(0.7, 1.6), a: 0.38, kind: 1, fall: 1.6 })
+                    g.puff(Puff { p: at.add(v3(0.0, 0.08, 0.0)), v: c.v.scale(0.55).add(v3(g.rng.range(-2.5, 2.5), g.rng.range(2.0, 6.0), g.rng.range(-2.5, 2.5))), c: col.scale(0.6), size: g.rng.range(0.03, 0.08), grow: 0.0, life: 0.0, max: 0.8, a: 0.95, kind: 1, fall: 9.8 })
+                }
+            }
+            // Rain: a wall of water hangs behind every car.
+            if wet > 0.3 && speed > 14.0 {
+                let much = dt * speed * wet * (if g.sky.rain > 0.1 { 1.15f32 } else { 0.32f32 }) * (if g.r.mobile { 0.5f32 } else { 1.0f32 })
+                let n = (much + g.rng.f()).to_u32()
+                for _ in 0..n {
+                    let sx = g.rng.range(-0.95, 0.95)
+                    let k = pale * g.rng.range(0.9, 1.1)
+                    let tall = sat(speed / 70.0)
+                    g.puff(Puff {
+                        p: c.p.mad(l, sx).mad(f, -2.2 - g.rng.f() * speed * dt).add(v3(0.0, g.rng.range(0.15, 0.6), 0.0)), v: c.v.scale(g.rng.range(0.30, 0.52)).add(v3(g.rng.range(-1.4, 1.4), g.rng.range(1.0, 2.6 + 3.6 * tall), g.rng.range(-1.4, 1.4))),
+                        c: v3(k * 0.93, k * 0.97, k), size: g.rng.range(0.20, 0.42), grow: g.rng.range(2.0, 4.2), life: 0.0, max: g.rng.range(0.5, 1.3), a: 0.10 + 0.10 * tall, kind: 1, fall: 0.8,
+                    })
+                }
+            }
+            // The plank strikes the road where the load peaks.
+            let press = c.load[2] + c.load[3]
+            let strike = speed > 62.0 && press > 20.5 && wet < 0.3 && fract(c.p.x * 0.031 + c.p.z * 0.027) > 0.55
+            if strike && g.rng.f() < dt * 95.0 {
+                for _ in 0..3 {
+                    g.puff(Puff { p: c.p.mad(f, -2.0).mad(l, g.rng.range(-0.3, 0.3)).add(v3(0.0, 0.05, 0.0)), v: c.v.scale(g.rng.range(0.55, 0.9)).add(v3(g.rng.range(-2.4, 2.4), g.rng.range(0.6, 4.2), g.rng.range(-2.4, 2.4))), c: v3(10.0, 4.6, 1.2), size: g.rng.range(0.015, 0.035), grow: 0.0, life: 0.0, max: g.rng.range(0.25, 0.75), a: 1.0, kind: 2, fall: 9.0 })
+                }
+            }
+            if c.scrape > 0.3 && speed > 6.0 && g.rng.f() < dt * 80.0 {
+                let side: f32 = if c.lat > 0.0 { 1.0 } else { -1.0 }
+                g.puff(Puff { p: c.p.mad(g.track.n[c.at], side * 0.95).mad(f, g.rng.range(-1.8, 1.8)).add(v3(0.0, 0.35, 0.0)), v: c.v.scale(0.6).add(v3(g.rng.range(-2.0, 2.0), g.rng.range(0.5, 3.6), g.rng.range(-2.0, 2.0))), c: v3(9.0, 4.0, 1.0), size: 0.03, grow: 0.0, life: 0.0, max: 0.55, a: 1.0, kind: 2, fall: 9.0 })
+            }
+        }
+        if c.hit > 0.0 {
+            if c.hit > 2.5 && far < 40000.0 { g.impact(c, i == 0) }
+            g.race.cars[i].car.hit = 0.0
+        }
+    }
+    g.puff_step(dt)
+}
+/// Carbon, sparks and dust where two hard things met.
+fn Game.impact(mut g: Game, c: Machine, mine: bool) {
+    let k = sat(c.hit / 16.0)
+    if mine {
+        g.shake = fmax(g.shake, 0.25 + k * 0.9)
+        if g.hit_t <= 0.0 {
+            g.cue(if c.hit > 9.0 { CL_CRASH_0 } else { CL_HIT_0 }, 4, 0.35 + k * 0.6, 0.0)
+            g.hit_t = 0.25
+        }
+    } else {
+        let d = c.p.sub(g.cam.p).length()
+        if d < 90.0 && c.hit > 5.0 { g.cue(CL_CRASH_0, 4, k * 0.8 / (1.0 + d * 0.06), 0.0) }
+    }
+    let n = (4.0 + k * 26.0).to_u32()
+    for _ in 0..n {
+        let v = c.v.scale(g.rng.range(0.3, 0.9)).add(v3(g.rng.range(-5.0, 5.0), g.rng.range(1.0, 7.0), g.rng.range(-5.0, 5.0)))
+        g.puff(Puff { p: c.hit_at.add(v3(0.0, 0.15, 0.0)), v, c: v3(0.02, 0.02, 0.022), size: g.rng.range(0.02, 0.10), grow: 0.0, life: 0.0, max: g.rng.range(0.8, 1.8), a: 1.0, kind: 1, fall: 9.8 })
+        g.puff(Puff { p: c.hit_at.add(v3(0.0, 0.15, 0.0)), v: v.scale(1.2), c: v3(10.0, 5.0, 1.4), size: 0.022, grow: 0.0, life: 0.0, max: g.rng.range(0.2, 0.6), a: 1.0, kind: 2, fall: 9.0 })
+    }
+}
+
+fn Game.puff_step(mut g: Game, dt: f32) {
+    let k: u64 = 0
+    let y0 = g.focus.y
+    while k < g.puffs.len() {
+        let q = g.puffs[k]
+        q.life += dt
+        if q.life >= q.max {
+            let last = g.puffs.len() - 1
+            g.puffs[k] = g.puffs[last]
+            g.puffs.truncate(last)
+        } else {
+            q.v.y -= q.fall * dt
+            q.v = q.v.scale(expf(-dt * (if q.kind == 1 && q.grow > 0.0 { 1.9f32 } else { 0.4f32 })))
+            q.p = q.p.mad(q.v, dt)
+            q.size += q.grow * dt
+            g.puffs[k] = q
+            k += 1
+        }
+    }
+}
+fn Game.draw_puffs(mut g: Game) {
+    for q in g.puffs {
+        let s = q.life / q.max
+        let a = q.a * (if q.kind == 1 && q.grow > 0.0 { sat(s * 9.0) * (1.0 - s) } else { 1.0 - s * s })
+        g.r.sprite(q.p, q.size, q.c, q.kind, a)
+    }
+}
+
+// ── cameras and the scene ───────────────────────────────────────────────────────────────────────
+
+/// Where the car body stands, squat and roll included.
+pub fn Machine.frame_at(c: Machine, ahead: f32) -> M4 {
+    let l0 = c.left()
+    let up = c.up.mad(c.fwd(), c.pitch).mad(l0, -c.tilt).norm()
+    let f = l0.cross(up).norm()
+    let l = up.cross(f)
+    M4.basis(l, up, f, c.p.mad(c.v, ahead))
+}
+
+pub fn Game.camera(mut g: Game, dt: f32) {
+    if g.free { return }
+    let up = v3(0.0, 1.0, 0.0)
+    if g.mode == M_GARAGE || g.mode == M_LOAD {
+        let a = -1.62 + sinf(g.t * 0.10) * 0.34
+        let wide = g.r.w > g.r.h
+        let d: f32 = if wide { 6.5 } else { 11.6 }
+        let at = SPOT.add(v3(0.0, 0.55, 0.0))
+        let p = at.add(v3(sinf(a) * d, 0.55 + 0.22 * sinf(g.t * 0.13), cosf(a) * d))
+        let look = at.add(v3(0.0, if wide { -0.62f32 } else { -1.75f32 }, 0.0)).sub(p).norm()
+        let side = look.cross(up).norm()
+        g.cam = Cam { p, f: look.mad(side, if wide { 0.13f32 } else { 0.0f32 }).norm(), up, fov: 0.76 }
+        g.r.indoor = true
+        g.focus = SPOT
+        g.r.set.level = 0.0
+        g.r.set.plane = up
+        g.r.set.depth = 0.0
+        g.look = Look { speed: 0.0, fade: if g.mode == M_LOAD { 1.0 } else { sat(1.0 - g.clock * 1.6) }, focus: fmax(d - 0.9, 1.0), lens: 2.6 }
+        return
+    }
+    g.r.indoor = false
+    let c = g.race.cars[0].car
+    let ahead = g.race.accum
+    let me = c.p.mad(c.v, ahead)
+    let f = c.fwd()
+    let l = c.left()
+    let speed = c.speed()
+    g.focus = me
+    g.look = Look { speed: if g.mode == M_RACE && !g.paused { speed } else { 0.0 }, fade: 0.0, grey: 0.0, hurt: 0.0 }
+    if g.mode == M_GRID {
+        let e = g.clock
+        let line = g.track.at(0)
+        let d0 = g.track.d[0]
+        let n0 = g.track.n[0]
+        let sg: f32 = if g.track.pit == 0 { -1.0 } else { 1.0 }
+        if e < 3.8 {
+            // From the sky down to the straight.
+            let k = smooth(0.0, 3.8, e)
+            let p = line.mad(d0, -230.0 + k * 90.0).mad(n0, sg * (70.0 - k * 34.0)).add(v3(0.0, 88.0 - k * 58.0, 0.0))
+            let at = line.mad(d0, -10.0 + k * 20.0).add(v3(0.0, 4.0, 0.0))
+            g.cam = Cam { p, f: at.sub(p).norm(), up, fov: 0.95 }
+        } else if e < 6.9 {
+            // Along the front rows, at wheel height.
+            let k = (e - 3.8) / 3.1
+            let p = line.mad(d0, 2.5 - k * 11.0).mad(n0, sg * 0.4).add(v3(0.0, 0.55 + k * 0.5, 0.0))
+            let at = line.mad(d0, -34.0).add(v3(0.0, 0.9, 0.0))
+            g.cam = Cam { p, f: at.sub(p).norm(), up, fov: 0.62 }
+            g.look.focus = 9.0
+            g.look.lens = 1.6
+        } else {
+            let k = (e - 6.9) / 3.1
+            let p = me.mad(f, 4.4 - k * 2.4).mad(l, sg * -2.5).add(v3(0.0, 0.62 + k * 0.45, 0.0))
+            let at = me.mad(f, 0.7).add(v3(0.0, 0.55, 0.0))
+            g.cam = Cam { p, f: at.sub(p).norm(), up, fov: 0.74 }
+            g.look.focus = 3.4
+            g.look.lens = 2.6
+        }
+        g.focus = if e < 3.8 { line } else { me }
+        let cut = if e < 3.8 { e } else if e < 6.9 { e - 3.8 } else { e - 6.9 }
+        if cut < dt * 1.5 { g.r.cut = true }
+        g.look.fade = sat(1.0 - cut * 3.4) + sat((e - GRID_SHOW + 0.3) * 4.0)
+        g.cam_yaw = c.yaw
+        return
+    }
+    if g.mode == M_DONE || g.view == 9 {
+        g.television(dt, me, c)
+        return
+    }
+    let tall = g.r.h > g.r.w
+    let quick = smooth(15.0, 92.0, speed)
+    let fov = damp(g.cam.fov, (if tall { 1.12f32 } else { 0.94f32 }) + 0.26 * quick + (if c.boosting { 0.05f32 } else { 0.0f32 }), 4.0, dt)
+    let j = g.shake * g.shake * 0.30 + 0.010 * quick * quick
+    let jx = (sinf(g.t * 61.0) + sinf(g.t * 37.0)) * j
+    let jy = (sinf(g.t * 53.0 + 1.0) + sinf(g.t * 71.0)) * j
+    let m = c.frame_at(ahead)
+    if g.view == 0 || g.pad.look_back {
+        let dir = if speed > 6.0 { atan2f(c.v.x, c.v.z) } else { c.yaw }
+        let aim = c.yaw + wrap_pi(dir - c.yaw) * 0.55
+        g.cam_yaw = wrap_pi(g.cam_yaw + wrap_pi(aim - g.cam_yaw) * (1.0 - expf(-dt * (6.0 + speed * 0.09))))
+        let a = g.cam_yaw + (if g.pad.look_back { PI } else { 0.0f32 })
+        let flat = v3(sinf(a), 0.0, cosf(a))
+        // Follow the slope of the road so hills do not hide it.
+        let slope = -(c.up.x * flat.x + c.up.z * flat.z) / fmax(c.up.y, 0.5)
+        let back = v3(flat.x, slope * 0.9, flat.z).norm()
+        let d = (if tall { 3.4f32 } else { 0.0f32 }) + 5.55 + quick * 0.85 - clampf(c.ax * 0.016, -0.7, 0.35)
+        let p = me.mad(back, -d).add(v3(0.0, (if tall { 2.25f32 } else { 1.52f32 }) + 0.12 * quick, 0.0))
+        let at = me.mad(back, 5.0).add(v3(0.0, 0.72, 0.0))
+        // Never under the road or behind a barrier.
+        let k = g.track.find(p, c.at)
+        let gr = g.track.ground(k, p)
+        p.y = fmax(p.y, gr.y + 0.75)
+        let side_ = if gr.lat >= 0.0 { 0u64 } else { 1u64 }
+        let most = g.track.wall[side_][k] - 0.5
+        if absf(gr.lat) > most && g.race.cars[0].pit < 2 { p = p.mad(g.track.n[k], (most - absf(gr.lat)) * signf(gr.lat)) }
+        let look = at.sub(p).norm()
+        let side = look.cross(up).norm()
+        p = p.mad(side, jx * 0.4).mad(up, jy * 0.4)
+        g.cam = Cam { p, f: at.sub(p).norm().mad(side, jx * 0.06).norm(), up: up.mad(side, clampf(-c.w * 0.05, -0.05, 0.05)).norm(), fov }
+        return
+    }
+    // Bolted to the car: over the airbox, behind the wheel, on the nose. The head leans with the load.
+    let g_side = clampf(c.ay * 0.0009, -0.05, 0.05)
+    let g_fore = clampf(-c.ax * 0.0009, -0.05, 0.05)
+    let eye = match g.view { 1 => v3(0.0, 1.13, -0.52), 2 => v3(-g_side, 0.800 + jy * 0.12, 0.185 + g_fore), _ => v3(0.0, 0.50, 2.35) }
+    let turn_ = if g.view == 2 { clampf(c.steer * 0.55, -0.12, 0.12) } else { 0.0 }
+    let dip: f32 = match g.view { 1 => -0.115, 2 => -0.150, _ => -0.03 }
+    let look = m.dir(v3(turn_ + jx * 0.03, dip + jy * 0.03, 1.0).norm())
+    let top = m.dir(v3(if g.view == 2 { g_side * 0.7 } else { 0.0 }, 1.0, 0.0)).lerp(up, if g.view == 2 { 0.35 } else { 0.1 }).norm()
+    g.cam = Cam { p: m.point(eye), f: look, up: top, fov: fov + (match g.view { 1 => 0.02f32, 2 => 0.20f32, _ => 0.08f32 }) }
+    g.cam_yaw = c.yaw
+}
+
+/// Trackside cameras: the nearest one picks the car up and pans with it.
+fn Game.television(mut g: Game, dt: f32, me: V3, c: Machine) {
+    g.tv_t -= dt
+    let to = me.mad(c.v, 1.1)
+    if g.tv_t <= 0.0 || g.w.tv[g.tv % g.w.tv.len()].sub(me).len2() > 26000.0 {
+        let best: f32 = 1.0e12
+        let was = g.tv
+        for k in 0..g.w.tv.len() {
+            let d = g.w.tv[k].sub(to).len2()
+            if d < best && d > 60.0 {
+                best = d
+                g.tv = k
+            }
+        }
+        g.tv_t = 3.2
+        if g.tv != was { g.r.cut = true }
+    }
+    let p = g.w.tv[g.tv % g.w.tv.len()]
+    let at = me.add(v3(0.0, 0.6, 0.0))
+    let d = at.sub(p).length()
+    let j = v3(sinf(g.t * 1.7) * 0.02, sinf(g.t * 2.3) * 0.012, cosf(g.t * 1.9) * 0.02).scale(d * 0.08)
+    g.cam = Cam { p, f: at.add(j).sub(p).norm(), up: v3(0.0, 1.0, 0.0), fov: clampf(9.5 / d, 0.14, 0.95) }
+    g.look.focus = d
+    g.look.lens = 0.9
+}
+
+/// Hands the renderer this frame's cars, lights and road.
+pub fn Game.stage_scene(mut g: Game) {
+    if g.mode == M_GARAGE || g.mode == M_LOAD {
+        for q in 0..2 {
+            let p = SPOT.add(if q == 0 { v3(0.0, 0.0, 0.0) } else { v3(6.2, 0.0, 5.4) })
+            let turned: f32 = if q == 0 { 0.62 } else { -0.95 }
+            let who = g.team * 2 + q.to_u32()
+            g.r.cars.push(CarDraw {
+                m: M4.yaw(p, turned), team: g.team, number: car_number(who), damage: 0.0, flags: 1, seed: who.to_f32() + 1.0, steer: if q == 0 { 0.20 } else { 0.0 }, roll_a: [0.7; 4], rate: [0.0; 4], sus: [0.0; 4],
+                compound: C_SOFT, wear: 0.0, flap: 0.0, gear: 0, speed: 0.0, rpm: 0.3, inside: false,
+            })
+        }
+        g.r.dyns.push(Dyn { p: SPOT.add(v3(-3.6, 3.9, -5.2)), r: 15.0, d: v3(0.0, 1.0, 0.0), cone: -3.0, c: v3(1.0, 0.90, 0.78).scale(22.0) })
+        g.r.dyns.push(Dyn { p: SPOT.add(v3(-4.0, 3.9, 5.6)), r: 15.0, d: v3(0.0, 1.0, 0.0), cone: -3.0, c: v3(0.72, 0.86, 1.0).scale(20.0) })
+        g.r.dyns.push(Dyn { p: SPOT.add(v3(9.0, 0.5, -3.0)), r: 9.0, d: v3(0.0, 1.0, 0.0), cone: -3.0, c: v3(1.0, 0.14, 0.05).scale(11.0) })
+        g.r.dyns.push(Dyn { p: SPOT.add(v3(9.0, 0.5, 3.5)), r: 9.0, d: v3(0.0, 1.0, 0.0), cone: -3.0, c: v3(1.0, 0.14, 0.05).scale(11.0) })
+        return
+    }
+    let ahead = if g.race.t < 0.0 { 0.0 } else { g.race.accum }
+    for i in 0..g.race.cars.len() {
+        let d = g.race.cars[i]
+        let c = d.car
+        let sus = c.sus
+        for q in 0..4 {
+            let x: f32 = if q % 2 == 0 { 0.82 } else { -0.82 }
+            let z: f32 = if q < 2 { AXLE } else { -AXLE }
+            sus[q] = clampf(sus[q] + c.pitch * z - c.tilt * x, -0.05, 0.05)
+        }
+        let flags: u32 = 0
+        if g.sky.rain > 0.1 || g.sky.wet > 0.7 || c.boosting && fract(g.t * 6.0) < 0.5 || d.pit > 1 { flags = 1 }
+        if c.gas < 0.1 && c.rpm > 0.7 || c.shift > 0.0 { flags = flags | 2 }
+        g.r.cars.push(CarDraw {
+            m: c.frame_at(ahead), team: d.who / 2, number: car_number(d.who), damage: c.damage, flags, seed: d.who.to_f32() + 1.0, steer: c.steer, roll_a: c.roll_a, rate: c.turn, sus, compound: c.compound, wear: c.wear, flap: c.flap,
+            gear: c.gear + 1, speed: absf(c.speed()), rpm: c.rpm, inside: i == 0 && g.view > 0,
+        })
+        if g.sky.night > 0.4 && i < 5 && c.shift > 0.02 && c.gas < 0.3 && c.p.sub(g.cam.p).len2() < 2500.0 { g.r.dyns.push(Dyn { p: c.p.mad(c.fwd(), -2.9).add(v3(0.0, 0.5, 0.0)), r: 6.0, d: v3(0.0, 1.0, 0.0), cone: -2.0, c: v3(1.0, 0.45, 0.12).scale(8.0) }) }
+    }
+    g.draw_puffs()
+    // The road around the subject, for reflections.
+    let k = if g.mode == M_GRID { 0u64 } else { g.race.cars[0].car.at }
+    let gr = g.track.ground(k, g.focus)
+    g.r.set.level = gr.y
+    if g.sky.wet > 0.1 || !g.r.set.sea {
+        let td = g.track.d[k]
+        let tn = g.track.n[k]
+        let u = v3(-gr.grade * td.x - gr.bank * tn.x, 1.0, -gr.grade * td.z - gr.bank * tn.z).norm()
+        g.r.set.plane = u
+        g.r.set.depth = u.dot(v3(g.focus.x, gr.y, g.focus.z))
+    } else {
+        g.r.set.plane = v3(0.0, 1.0, 0.0)
+        g.r.set.depth = 0.0
+    }
+    g.r.set.flag = if g.race.solo { 0 } else { g.race.flag }
+}

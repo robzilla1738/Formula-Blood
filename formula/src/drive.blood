@@ -45,7 +45,7 @@ pub struct Machine {
     pub ax: f32, pub ay: f32, pub pitch: f32, pub tilt: f32, pub shake: f32,
     pub compound: u32, pub wear: f32, pub heat: f32, pub cell: f32, pub flap: f32, pub boosting: bool,
     pub damage: f32, pub hit: f32, pub hit_at: V3, pub scrape: f32,
-    pub drag: f32, pub down: f32, pub up: V3,
+    pub drag: f32, pub down: f32, pub up: V3, pub lane: bool,
 }
 
 pub fn Machine.new() -> Machine {
@@ -53,7 +53,7 @@ pub fn Machine.new() -> Machine {
         p: V3 {}, yaw: 0.0, v: V3 {}, w: 0.0, at: 0, lat: 0.0, steer: 0.0, gas: 0.0, brake: 0.0, gear: 0, rpm: 0.3, shift: 0.0,
         roll_a: [0.0; 4], turn: [0.0; 4], load: [2.4; 4], slide: [0.0; 4], under: [G_ROAD; 4], sus: [0.0; 4],
         ax: 0.0, ay: 0.0, pitch: 0.0, tilt: 0.0, shake: 0.0, compound: C_MEDIUM, wear: 0.0, heat: 0.75, cell: 1.0, flap: 0.0, boosting: false,
-        damage: 0.0, hit: 0.0, hit_at: V3 {}, scrape: 0.0, drag: 1.0, down: 1.0, up: v3(0.0, 1.0, 0.0),
+        damage: 0.0, hit: 0.0, hit_at: V3 {}, scrape: 0.0, drag: 1.0, down: 1.0, up: v3(0.0, 1.0, 0.0), lane: false,
     }
 }
 pub fn Machine.fwd(c: Machine) -> V3 { v3(sinf(c.yaw), 0.0, cosf(c.yaw)) }
@@ -144,7 +144,7 @@ pub fn Machine.step(mut c: Machine, t: Track, want: Pedals, h: f32, wet: f32, ai
         let z = if front { TO_F } else { -TO_R }
         // What this tyre stands on.
         let wl = gr.lat + x * cf + z * cl
-        let under = t.surface(c.at, wl)
+        let under = if c.lane { G_ROAD } else { t.surface(c.at, wl) }
         c.under[i] = under
         let mu = grip * (match under { 3 => 1.0f32, 4 => mix(0.98, 0.72, sat(wet * 1.4)), 2 => 0.93f32, 0 => mix(0.52, 0.36, sat(wet)), _ => 0.50f32 })
         if under == G_GRAVEL { slow += 1.9 * sat(sp / 8.0) } else if under == G_GRASS { slow += 0.35 * sat(sp / 8.0) }
@@ -232,7 +232,7 @@ pub fn Machine.step(mut c: Machine, t: Track, want: Pedals, h: f32, wet: f32, ai
     c.up = up
     c.pitch = damp(c.pitch, clampf(-c.ax * 0.00052, -0.014, 0.022), 12.0, h)
     c.tilt = damp(c.tilt, clampf(c.ay * 0.00042, -0.018, 0.018), 12.0, h)
-    c.barrier(t, h)
+    if !c.lane { c.barrier(t, h) }
 }
 
 /// Keeps the car on its side of the walls and takes the speed out of a hit.
@@ -300,8 +300,8 @@ pub fn touch(mut a: Machine, mut b: Machine) -> f32 {
                     let k = into * 0.62
                     a.v = a.v.mad(n, -k)
                     b.v = b.v.mad(n, k)
-                    a.w += (za * n.dot(a.left())) * -k * 0.10
-                    b.w += (zb * n.dot(b.left())) * k * 0.10
+                    a.w += (za * n.dot(a.left())) * -k * 0.055
+                    b.w += (zb * n.dot(b.left())) * k * 0.055
                     hard = fmax(hard, into)
                 }
             }
@@ -355,7 +355,14 @@ pub fn Machine.pilot(c: Machine, t: Track, off: f32, pace: f32, wet: f32) -> Ped
     let steer = std.f32.atan(BASE * bend) + clampf(ask, -1.0, 1.0) * (PEAK_F - PEAK_R) * 0.75 + (bend * v - c.w) * 0.035
     let tail = atan2f(c.v.dot(l) - c.w * TO_R, fmax(v, 6.0))
     if absf(tail) > 0.07 { steer += (tail - signf(tail) * 0.07) * 0.9 }
-    let goal = fmin(t.v[(c.at + (v * 0.05 / t.ds).to_u64()) % n], t.v[(c.at + (v * 0.13 / t.ds).to_u64()) % n]) * pace
+    let i0 = (c.at + (v * 0.05 / t.ds).to_u64()) % n
+    let i1 = (c.at + (v * 0.13 / t.ds).to_u64()) % n
+    // Speed squared goes as one over the shortfall, so that is what is blended.
+    let thin = 1.0 - c.grip(wet) / fmax(t.base, 0.1)
+    let lost = clampf((1.0 - c.down * (1.0 - c.damage * 0.45)) * 4.6 + thin * 6.5, 0.0, 2.6)
+    let full = fmin(t.v[i0], t.v[i1])
+    let less = fmin(t.slow[i0], t.slow[i1])
+    let goal = (1.0 / mix(1.0 / (full * full), 1.0 / (less * less), lost)).sqrt() * pace
     let e = goal - v
     Pedals {
         steer: clampf(steer, -0.44, 0.44),

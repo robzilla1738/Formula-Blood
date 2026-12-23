@@ -1,0 +1,575 @@
+/// Everything drawn over the picture: the menu whose five circuits spell the name, and the broadcast graphics.
+namespace formula
+
+pub const GOLD: V3 = V3 { x: 0.96, y: 0.74, z: 0.22 }
+pub const LIME: V3 = V3 { x: 0.22, y: 0.86, z: 0.36 }
+pub const PLUM: V3 = V3 { x: 0.72, y: 0.30, z: 0.98 }
+pub const SLATE: V3 = V3 { x: 0.13, y: 0.135, z: 0.15 }
+
+fn compound_ink(k: u32) -> V3 { match k { 0 => v3(0.95, 0.12, 0.10), 1 => v3(0.98, 0.80, 0.12), 2 => v3(0.94, 0.94, 0.94), 3 => v3(0.20, 0.80, 0.30), _ => v3(0.16, 0.46, 0.98) } }
+fn compound_letter(k: u32) -> str { match k { 0 => "S", 1 => "M", 2 => "H", 3 => "I", _ => "W" } }
+
+fn stepper(mut q: Vec<f32>, x: f32, y: f32, u: f32, dir: f32) {
+    panel(mut q, x, y, 44.0 * u, 44.0 * u, INK, 0.62, 3.0 * u, 0.0)
+    frame(mut q, x, y, 44.0 * u, 44.0 * u, WHITE, 0.26, 3.0 * u, 0.0, 1.4 * u)
+    chevron(mut q, x + 22.0 * u, y + 22.0 * u, 8.0 * u, 3.0 * u, dir)
+}
+fn chevron(mut q: Vec<f32>, x: f32, y: f32, r: f32, t: f32, dir: f32) {
+    line(mut q, x - dir * r * 0.5, y - r, x + dir * r * 0.5, y, t, WHITE, 0.95)
+    line(mut q, x - dir * r * 0.5, y + r, x + dir * r * 0.5, y, t, WHITE, 0.95)
+}
+/// Sets a line at `size`, or smaller if it would run past `room`.
+fn fitted(mut q: Vec<f32>, s: str, x: f32, y: f32, size: f32, room: f32, c: V3, a: f32, shear: f32) {
+    let k = fmin(1.0, room / wide_of(s, size, 1.0))
+    write(mut q, s, x, y + size * (1.0 - k), size * k, c, a, 0.0, 1.0, shear)
+}
+/// Breaks a sentence over lines no longer than `room`; returns how many it took.
+fn wrapped(mut q: Vec<f32>, s: str, x: f32, y: f32, size: f32, lead: f32, room: f32, c: V3) -> f32 {
+    let b: [u8] = s
+    let row: str = ""
+    let word: str = ""
+    let yy = y
+    for i in 0..b.len() + 1 {
+        let end = i == b.len()
+        if end || b[i] == 32 {
+            let both = joined(joined(row, if row.len() > 0 { " " } else { "" }), word)
+            if row.len() > 0 && wide_of(both, size, 0.0) > room {
+                write(mut q, row, x, yy, size, c, 1.0, 0.0, 0.0, 0.0)
+                yy += lead
+                row = word
+            } else { row = both }
+            word = ""
+            if end { write(mut q, row, x, yy, size, c, 1.0, 0.0, 0.0, 0.0) }
+        } else { word.push(s[i..i + 1]) }
+    }
+    yy - y
+}
+
+// ── menu ────────────────────────────────────────────────────────────────────────────────────────
+
+/// Where each thing in the menu is, for drawing and for fingers alike.
+/// 0-4 circuits, 5 6 team, 7-9 session, 10 rivals, 11 assists, 12 start, 13 the card.
+pub fn spot(k: u32, w: f32, h: f32, u: f32) -> (f32, f32, f32, f32) {
+    let wide = w > h
+    let card: (f32, f32, f32, f32) = if wide { (w - 396.0 * u, h * 0.5 - 246.0 * u, 348.0 * u, 492.0 * u) } else { (30.0 * u, h - 452.0 * u, w - 60.0 * u, 424.0 * u) }
+    let ix = card.0 + 22.0 * u
+    let iw = card.2 - 44.0 * u
+    if k < 5 {
+        if wide {
+            let s = fmin(128.0 * u, (card.0 - 70.0 * u) / 5.0)
+            return (48.0 * u + k.to_f32() * s, h - 176.0 * u, s - 10.0 * u, 132.0 * u)
+        }
+        let s = (w - 60.0 * u) / 5.0
+        return (30.0 * u + k.to_f32() * s, h - 606.0 * u, s - 8.0 * u, 134.0 * u)
+    }
+    let base = card.1 + card.3
+    match k {
+        5 => if wide { (48.0 * u, h - 330.0 * u, 48.0 * u, 48.0 * u) } else { (30.0 * u, h - 742.0 * u, 48.0 * u, 48.0 * u) }
+        6 => if wide { (102.0 * u, h - 330.0 * u, 48.0 * u, 48.0 * u) } else { (84.0 * u, h - 742.0 * u, 48.0 * u, 48.0 * u) }
+        7 => (card.0, card.1, card.2 / 3.0, 46.0 * u)
+        8 => (card.0 + card.2 / 3.0, card.1, card.2 / 3.0, 46.0 * u)
+        9 => (card.0 + card.2 * 2.0 / 3.0, card.1, card.2 / 3.0, 46.0 * u)
+        10 => (ix, base - 128.0 * u, iw * 0.5 - 5.0 * u, 48.0 * u)
+        11 => (ix + iw * 0.5 + 5.0 * u, base - 128.0 * u, iw * 0.5 - 5.0 * u, 48.0 * u)
+        12 => (card.0, base - 68.0 * u, card.2, 68.0 * u)
+        _ => card
+    }
+}
+
+pub fn Game.menu(mut g: Game) {
+    let w = g.r.w.to_f32()
+    let h = g.r.h.to_f32()
+    let u = unit(g.r.w, g.r.h)
+    let p = g.pad
+    let hit: u32 = 99
+    for k in 0u32..13 { if inside_box(p, spot(k, w, h, u)) { hit = k } }
+    let was = g.circuit * 100 + g.team * 10 + g.session + g.level * 1000 + g.assist * 10000
+    let season = g.session == S_SEASON && g.round < 5
+    if hit < 5 && !season { g.circuit = hit }
+    if !season {
+        if p.left { g.circuit = (g.circuit + 4) % 5 }
+        if p.right { g.circuit = (g.circuit + 1) % 5 }
+    }
+    if p.up || hit == 5 { g.team = (g.team + N_TEAMS - 1) % N_TEAMS }
+    if p.down || hit == 6 { g.team = (g.team + 1) % N_TEAMS }
+    if hit >= 7 && hit <= 9 { g.session = hit - 7 }
+    if p.kind { g.session = (g.session + 1) % 3 }
+    if p.level || hit == 10 { g.level = (g.level + 1) % 4 }
+    if p.aid || hit == 11 { g.assist = (g.assist + 1) % 3 }
+    if g.session == S_SEASON && g.round < 5 { g.circuit = g.round }
+    if was != g.circuit * 100 + g.team * 10 + g.session + g.level * 1000 + g.assist * 10000 {
+        g.dirty = true
+        g.cue(CL_MOVE, 1, 0.8, 0.0)
+    }
+    if g.clock > 0.3 && (p.ok || hit == 12) {
+        if g.session == S_SEASON && g.round >= 5 {
+            g.round = 0
+            g.points = [0; 20]
+            g.dirty = true
+            g.circuit = 0
+            g.cue(CL_OK, 1, 0.8, 0.0)
+            return
+        }
+        g.cue(CL_OK, 1, 0.9, 0.0)
+        g.cue(CL_IGNITE, 1, 0.8, 0.0)
+        g.mode = M_LOAD
+        g.clock = 0.0
+    }
+}
+
+/// A circuit drawn to fit a box, with its start marked.
+fn plan(mut q: Vec<f32>, pts: Vec<V3>, x: f32, y: f32, w: f32, h: f32, thick: f32, c: V3, a: f32) {
+    if pts.len() == 0 { return }
+    let lo = pts[0]
+    let hi = pts[0]
+    for p in pts {
+        lo = v3(fmin(lo.x, p.x), 0.0, fmin(lo.z, p.z))
+        hi = v3(fmax(hi.x, p.x), 0.0, fmax(hi.z, p.z))
+    }
+    let k = fmin(w / (hi.x - lo.x), h / (hi.z - lo.z)) * 0.94
+    let ox = x + w * 0.5 - (lo.x + hi.x) * 0.5 * k
+    let oy = y + h * 0.5 - (lo.z + hi.z) * 0.5 * k
+    let n = pts.len()
+    for i in 0..n {
+        let e = pts[i]
+        let b = pts[(i + 1) % n]
+        line(mut q, ox + e.x * k, oy + e.z * k, ox + b.x * k, oy + b.z * k, thick, c, a)
+    }
+}
+
+pub fn Game.draw_menu(mut g: Game, w: f32, h: f32, u: f32) {
+    let wide = w > h
+    let mx = (if wide { 48.0f32 } else { 30.0f32 }) * u
+    let first = spot(5, w, h, u)
+    let ink = team_ink(g.team)
+    fade(mut g.r.hud, 0.0, first.1 - 90.0 * u, w, h - first.1 + 90.0 * u, INK, 0.0, 0.93, false)
+    fade(mut g.r.hud, 0.0, 0.0, w, 170.0 * u, INK, 0.78, 0.0, false)
+    // Title.
+    let ts = (if wide { 34.0f32 } else { 30.0f32 }) * u
+    write(mut g.r.hud, "FORMULA", mx, 40.0 * u, ts, WHITE, 1.0, 0.0, 1.0, 0.20)
+    let tw = wide_of("FORMULA", ts, 1.0)
+    write(mut g.r.hud, "BLOOD", mx + tw + 14.0 * u, 40.0 * u, ts, RED, 1.0, 0.0, 1.0, 0.20)
+    panel(mut g.r.hud, mx - 2.0 * u, 40.0 * u + ts + 11.0 * u, tw + 14.0 * u + wide_of("BLOOD", ts, 1.0), 3.0 * u, RED, 1.0, 0.0, 0.0)
+
+    // Team.
+    let next = spot(6, w, h, u)
+    stepper(mut g.r.hud, first.0 + 2.0 * u, first.1 + 2.0 * u, u, -1.0)
+    stepper(mut g.r.hud, next.0 + 2.0 * u, next.1 + 2.0 * u, u, 1.0)
+    let who = g.team * 2
+    panel(mut g.r.hud, next.0 + 64.0 * u, first.1 + 2.0 * u, 5.0 * u, 44.0 * u, ink, 1.0, 0.0, 0.0)
+    write(mut g.r.hud, team_name(g.team), next.0 + 80.0 * u, first.1 + 3.0 * u, 25.0 * u, WHITE, 1.0, 0.0, 1.0, 0.0)
+    let dy = first.1 + 36.0 * u
+    let nm = joined(joined(number(car_number(who)), "  "), driver_name(who))
+    write(mut g.r.hud, nm, next.0 + 80.0 * u, dy, 10.5 * u, ink, 1.0, 0.0, 1.0, 0.0)
+    write(mut g.r.hud, joined(joined(number(car_number(who + 1)), "  "), driver_name(who + 1)), next.0 + 80.0 * u + wide_of(nm, 10.5 * u, 1.0) + 22.0 * u, dy, 10.5 * u, DIM, 1.0, 0.0, 0.0, 0.0)
+
+    // Five circuits, five letters.
+    for k in 0u32..5 {
+        let b = spot(k, w, h, u)
+        let on = k == g.circuit
+        let y = b.1 - (if on { 8.0f32 } else { 0.0f32 }) * u
+        panel(mut g.r.hud, b.0, y, b.2, b.3, if on { v3(0.22, 0.02, 0.015) } else { INK }, if on { 0.94 } else { 0.66 }, 0.0, 0.0)
+        if on { panel(mut g.r.hud, b.0, y, b.2, 3.0 * u, RED, 1.0, 0.0, 0.0) }
+        frame(mut g.r.hud, b.0, y, b.2, b.3, if on { RED } else { WHITE }, if on { 0.9 } else { 0.14 }, 0.0, 0.0, 1.2 * u)
+        let i = k.to_u64()
+        if on { plan(mut g.r.hud, g.outlines[i], b.0 + 10.0 * u, y + 10.0 * u, b.2 - 20.0 * u, b.3 - 40.0 * u, 7.5 * u, RED, 0.28) }
+        plan(mut g.r.hud, g.outlines[i], b.0 + 10.0 * u, y + 10.0 * u, b.2 - 20.0 * u, b.3 - 40.0 * u, (if on { 3.6f32 } else { 2.6f32 }) * u, if on { WHITE } else { v3(0.80, 0.80, 0.79) }, if on { 1.0 } else { 0.80 })
+        let size = fmin(9.0 * u, 9.0 * u * (b.2 - 12.0 * u) / wide_of(track_name(k), 9.0 * u, 1.0))
+        write(mut g.r.hud, track_name(k), b.0 + b.2 * 0.5, y + b.3 - 21.0 * u, size, if on { WHITE } else { DIM }, 1.0, 0.5, 1.0, 0.0)
+        if g.session == S_SEASON && k < g.round { panel(mut g.r.hud, b.0 + b.2 - 14.0 * u, y + 8.0 * u, 7.0 * u, 7.0 * u, LIME, 1.0, 3.5 * u, 0.0) }
+    }
+
+    // The card.
+    let c = spot(13, w, h, u)
+    let ix = c.0 + 22.0 * u
+    let iw = c.2 - 44.0 * u
+    panel(mut g.r.hud, c.0, c.1, c.2, c.3, INK, 0.88, 0.0, 0.0)
+    for k in 0u32..3 {
+        let b = spot(7 + k, w, h, u)
+        let on = g.session == k
+        panel(mut g.r.hud, b.0, b.1, b.2, b.3, if on { INK } else { SLATE }, if on { 0.0 } else { 0.9 }, 0.0, 0.0)
+        if on { panel(mut g.r.hud, b.0, b.1, b.2, 3.0 * u, RED, 1.0, 0.0, 0.0) }
+        write(mut g.r.hud, match k { 0 => "GRAND PRIX", 1 => "SEASON", _ => "TIME TRIAL" }, b.0 + b.2 * 0.5, b.1 + 19.0 * u, 10.0 * u, if on { WHITE } else { DIM }, 1.0, 0.5, 1.0, 0.0)
+    }
+    let v = venue(g.circuit)
+    let over = g.session == S_SEASON && g.round >= 5
+    let y = c.1 + 66.0 * u
+    if over || g.session == S_SEASON && g.round > 0 {
+        write(mut g.r.hud, if over { "FINAL STANDINGS" } else { joined(joined("ROUND ", number(g.round + 1)), joined(" OF 5  ", track_name(g.circuit))) }, ix, y, 12.0 * u, if over { GOLD } else { RED }, 1.0, 0.0, 1.0, 0.0)
+        let rows = if wide { 10u32 } else { 8u32 }
+        for p in 1u32..rows + 1 {
+            for k in 0u32..20 {
+                if g.standing(k) == p {
+                    let yy = y + (4.0 + p.to_f32() * 25.0) * u
+                    let mine = k == who
+                    if mine { panel(mut g.r.hud, c.0, yy - 6.0 * u, c.2, 23.0 * u, RED, 0.85, 0.0, 0.0) }
+                    write(mut g.r.hud, number(p), ix + 18.0 * u, yy, 11.0 * u, WHITE, 1.0, 1.0, 1.0, 0.0)
+                    panel(mut g.r.hud, ix + 28.0 * u, yy - 1.0 * u, 4.0 * u, 13.0 * u, team_ink(k / 2), 1.0, 0.0, 0.0)
+                    write(mut g.r.hud, driver_name(k), ix + 42.0 * u, yy, 11.0 * u, WHITE, 1.0, 0.0, 1.0, 0.0)
+                    write(mut g.r.hud, number(g.points[k.to_u64()]), ix + iw, yy, 11.0 * u, WHITE, 1.0, 1.0, 1.0, 0.0)
+                }
+            }
+        }
+    } else {
+        write(mut g.r.hud, track_line(g.circuit), ix, y, 10.0 * u, RED, 1.0, 0.0, 1.0, 0.0)
+        fitted(mut g.r.hud, track_name(g.circuit), ix - 1.0 * u, y + 20.0 * u, 34.0 * u, iw, WHITE, 1.0, 0.0)
+        let used = wrapped(mut g.r.hud, track_note(g.circuit), ix, y + 72.0 * u, 9.5 * u, 17.0 * u, iw, DIM)
+        let fy = y + 112.0 * u + (if wide { 6.0 * u } else { fmax(used - 17.0 * u, -14.0 * u) })
+        let fs = (if wide { 27.0f32 } else { 23.0f32 }) * u
+        for k in 0..5 {
+            let label = match k { 0 => "LENGTH", 1 => "LAPS", 2 => "ROAD", 3 => "LIGHT", _ => "YOUR BEST LAP" }
+            let mine = g.best[g.circuit.to_u64()]
+            let value = match k {
+                0 => joined(joined(number((v.want / 1000.0).to_u32()), "."), joined(number((v.want / 10.0).to_u32() % 100), " KM"))
+                1 => if g.session == S_TRIAL { "OPEN" } else { number(v.laps.to_u32()) }
+                2 => if v.rain > 0.1 { "RAIN" } else if v.wet > 0.3 { "DAMP" } else { "DRY" }
+                3 => if v.hour > 19.0 { "NIGHT" } else if v.hour < 11.0 { "MORNING" } else if v.hour > 16.0 { "EVENING" } else { "AFTERNOON" }
+                _ => if mine == 0 { "NONE YET" } else { clock_text(mine.to_f32() / 1000.0) }
+            }
+            let yy = fy + k.to_f32() * fs
+            write(mut g.r.hud, label, ix, yy, 9.5 * u, DIM, 1.0, 0.0, 0.0, 0.0)
+            write(mut g.r.hud, value, ix + iw, yy - 0.5 * u, 11.0 * u, if k == 4 && mine > 0 { PLUM } else { WHITE }, 1.0, 1.0, 1.0, 0.0)
+            panel(mut g.r.hud, ix, yy + 17.0 * u, iw, 1.0 * u, WHITE, 0.08, 0.0, 0.0)
+        }
+    }
+    for k in 0u32..2 {
+        let b = spot(10 + k, w, h, u)
+        panel(mut g.r.hud, b.0, b.1, b.2, b.3, SLATE, 1.0, 0.0, 0.0)
+        write(mut g.r.hud, if k == 0 { "RIVALS" } else { "ASSISTS" }, b.0 + 12.0 * u, b.1 + 10.0 * u, 8.0 * u, DIM, 1.0, 0.0, 0.0, 0.0)
+        write(mut g.r.hud, if k == 0 { level_name(g.level) } else { assist_name(g.assist) }, b.0 + 12.0 * u, b.1 + 25.0 * u, 12.5 * u, WHITE, 1.0, 0.0, 1.0, 0.0)
+        chevron(mut g.r.hud, b.0 + b.2 - 18.0 * u, b.1 + 24.0 * u, 6.0 * u, 2.6 * u, 1.0)
+    }
+    let b = spot(12, w, h, u)
+    panel(mut g.r.hud, b.0, b.1, b.2, b.3, RED.scale(0.92 + 0.08 * sinf(g.t * 4.0)), 1.0, 0.0, 0.0)
+    write(mut g.r.hud, if over { "NEW SEASON" } else { "TO THE GRID" }, ix, b.1 + 23.0 * u, 22.0 * u, WHITE, 1.0, 0.0, 1.0, 0.20)
+    for q in 0..3 { chevron(mut g.r.hud, c.0 + c.2 - (62.0 - q.to_f32() * 14.0) * u, b.1 + 34.0 * u, 9.0 * u, 4.0 * u, 1.0) }
+    if !g.touch && wide { write(mut g.r.hud, "ARROWS  CIRCUIT AND TEAM     F  SESSION     T  RIVALS     H  ASSISTS     ENTER  START", mx, h - 24.0 * u, 8.0 * u, DIM, 0.9, 0.0, 0.0, 0.0) }
+}
+
+// ── on track ────────────────────────────────────────────────────────────────────────────────────
+
+fn tyre_mark(mut q: Vec<f32>, x: f32, y: f32, r: f32, k: u32, wear: f32) {
+    arc(mut q, x, y, r, 0.72, 0.0, 1.0, SLATE, 1.0)
+    arc(mut q, x, y, r, 0.72, 0.0, 1.0 - wear, compound_ink(k), 1.0)
+    write(mut q, compound_letter(k), x, y - r * 0.38, r * 0.78, compound_ink(k), 1.0, 0.5, 1.0, 0.0)
+}
+
+fn Game.tower(mut g: Game, x: f32, y: f32, u: f32, rows: u32) {
+    let n = g.race.cars.len().to_u32()
+    let me = g.race.cars[0]
+    let rh = 21.0 * u
+    let wide_ = 164.0 * u
+    // Heading: the lap, and the state of the race.
+    let hh = 34.0 * u
+    let flag = g.race.flag
+    let band = match flag { 1 => GOLD, 3 => WHITE, _ => RED }
+    panel(mut g.r.hud, x, y, wide_, hh, band, 1.0, 0.0, 0.0)
+    let shown = clampf(me.lap.to_f32(), 1.0, g.race.laps.to_f32()).to_u32()
+    write(mut g.r.hud, if flag == 1 { "YELLOW" } else if flag == 3 { "FINISH" } else { "LAP" }, x + 10.0 * u, y + 11.0 * u, 12.0 * u, if flag == 0 { WHITE } else { INK }, 1.0, 0.0, 1.0, 0.0)
+    write(mut g.r.hud, joined(joined(number(shown), "/"), number(g.race.laps.to_u32())), x + wide_ - 10.0 * u, y + 9.0 * u, 16.0 * u, if flag == 0 { WHITE } else { INK }, 1.0, 1.0, 1.0, 0.0)
+    // Leaders always; then the cars around the player when space is short.
+    let from: u32 = 1
+    if rows < n {
+        let half = (rows - 3) / 2
+        from = if me.place > 3 + half { me.place - half } else { 4 }
+        if from + rows - 4 > n { from = n + 4 - rows }
+    }
+    for q in 0u32..rows {
+        let p = if rows >= n { q + 1 } else if q < 3 { q + 1 } else { from + q - 3 }
+        let yy = y + hh + q.to_f32() * rh + (if rows < n && q > 2 { 3.0 * u } else { 0.0 })
+        for i in 0..g.race.cars.len() {
+            let d = g.race.cars[i]
+            if d.place != p { continue }
+            let mine = i == 0
+            panel(mut g.r.hud, x, yy, wide_, rh, if mine { WHITE } else { INK }, if mine { 0.95 } else if q % 2 == 0 { 0.74 } else { 0.64 }, 0.0, 0.0)
+            let ink = if mine { INK } else { WHITE }
+            write(mut g.r.hud, number(p), x + 24.0 * u, yy + 5.5 * u, 10.5 * u, ink, 1.0, 1.0, 1.0, 0.0)
+            panel(mut g.r.hud, x + 31.0 * u, yy + 3.0 * u, 4.0 * u, rh - 6.0 * u, team_ink(d.who / 2), 1.0, 0.0, 0.0)
+            write(mut g.r.hud, driver_code(d.who), x + 42.0 * u, yy + 5.5 * u, 10.5 * u, ink, 1.0, 0.0, 1.0, 0.0)
+            let text = if d.done > 0.0 { "FIN" } else if d.pit > 1 { "PIT" } else if p == 1 { "LEADER" } else if g.race.t < 1.0 { "" } else { gap_text(fmin(d.gap, 99.9), if d.gap > 9.95 { 1 } else { 2 }) }
+            write(mut g.r.hud, text, x + 136.0 * u, yy + 6.0 * u, 9.6 * u, if d.pit > 1 { GOLD } else if d.wing && d.car.flap > 0.5 { LIME } else if mine { SLATE } else { v3(0.82, 0.83, 0.84) }, 1.0, 1.0, 1.0, 0.0)
+            write(mut g.r.hud, compound_letter(d.car.compound), x + 151.0 * u, yy + 6.0 * u, 9.5 * u, if mine && d.car.compound == C_HARD { SLATE } else { compound_ink(d.car.compound) }, 1.0, 0.5, 1.0, 0.0)
+        }
+    }
+}
+
+fn Game.dash(mut g: Game, x: f32, y: f32, k: f32) {
+    // A dark plate, rev lights over the gear, speed beside it, battery and wing below.
+    let d = g.race.cars[0]
+    let c = d.car
+    let w = 268.0 * k
+    glow(mut g.r.hud, x + w * 0.5, y + 60.0 * k, 230.0 * k, INK, 0.45)
+    panel(mut g.r.hud, x, y, w, 122.0 * k, INK, 0.72, 6.0 * k, 0.0)
+    let lit = smooth(0.70, 0.985, c.rpm) * 15.0
+    let flash = c.rpm > 0.985 && fract(g.t * 11.0) < 0.5
+    for q in 0..15 {
+        let on = q.to_f32() + 0.35 < lit && !flash
+        let col = if q < 5 { LIME } else if q < 10 { RED } else { v3(0.30, 0.42, 1.0) }
+        let cx = x + (20.0 + q.to_f32() * 16.3) * k
+        panel(mut g.r.hud, cx - 5.6 * k, y + 10.0 * k, 11.2 * k, 11.2 * k, if on { col } else { WHITE }, if on { 1.0 } else { 0.11 }, 5.6 * k, 0.0)
+        if on { glow(mut g.r.hud, cx, y + 15.6 * k, 15.0 * k, col, 0.34) }
+    }
+    write(mut g.r.hud, if c.speed() < -0.6 { "R" } else if g.race.t < 0.0 { "1" } else { number(c.gear + 1) }, x + 48.0 * k, y + 36.0 * k, 50.0 * k, if c.rpm > 0.97 { RED } else { WHITE }, 1.0, 0.5, 1.0, 0.0)
+    write(mut g.r.hud, number((absf(c.speed()) * 3.6).to_u32()), x + 180.0 * k, y + 38.0 * k, 36.0 * k, WHITE, 1.0, 1.0, 1.0, 0.0)
+    write(mut g.r.hud, "KM/H", x + 188.0 * k, y + 64.0 * k, 9.5 * k, DIM, 1.0, 0.0, 0.0, 0.0)
+    // Throttle and brake.
+    for q in 0..2 {
+        let v = if q == 0 { c.brake } else { c.gas }
+        let bx = x + (238.0 + q.to_f32() * 12.0) * k
+        panel(mut g.r.hud, bx, y + 34.0 * k, 8.0 * k, 46.0 * k, WHITE, 0.12, 0.0, 0.0)
+        panel(mut g.r.hud, bx, y + (34.0 + 46.0 * (1.0 - v)) * k, 8.0 * k, 46.0 * v * k, if q == 0 { RED } else { LIME }, 1.0, 0.0, 0.0)
+    }
+    // Battery.
+    panel(mut g.r.hud, x + 14.0 * k, y + 96.0 * k, 150.0 * k, 14.0 * k, WHITE, 0.12, 0.0, 0.0)
+    panel(mut g.r.hud, x + 14.0 * k, y + 96.0 * k, 150.0 * c.cell * k, 14.0 * k, if c.boosting { WHITE } else { GOLD }, 1.0, 0.0, 0.0)
+    write(mut g.r.hud, "BATTERY", x + 20.0 * k, y + 99.2 * k, 7.6 * k, if c.cell > 0.4 { INK } else { WHITE }, 1.0, 0.0, 1.0, 0.0)
+    // Wing: dark, armed, open.
+    let open = c.flap > 0.5
+    panel(mut g.r.hud, x + 172.0 * k, y + 93.0 * k, 84.0 * k, 20.0 * k, if open { LIME } else if d.wing { v3(0.05, 0.30, 0.12) } else { SLATE }, 1.0, 0.0, 0.0)
+    if d.wing && !open { frame(mut g.r.hud, x + 172.0 * k, y + 93.0 * k, 84.0 * k, 20.0 * k, LIME, 1.0, 0.0, 0.0, 1.6 * k) }
+    write(mut g.r.hud, "WING", x + 214.0 * k, y + 98.6 * k, 9.4 * k, if open { INK } else if d.wing { LIME } else { DIM }, 1.0, 0.5, 1.0, 0.0)
+}
+
+fn Game.minimap(mut g: Game, x: f32, y: f32, w: f32, h: f32, u: f32) {
+    if g.map.len() == 0 { return }
+    let lo = g.map[0]
+    let hi = g.map[0]
+    for p in g.map {
+        lo = v3(fmin(lo.x, p.x), 0.0, fmin(lo.z, p.z))
+        hi = v3(fmax(hi.x, p.x), 0.0, fmax(hi.z, p.z))
+    }
+    let k = fmin(w / (hi.x - lo.x), h / (hi.z - lo.z)) * 0.94
+    let ox = x + w * 0.5 - (lo.x + hi.x) * 0.5 * k
+    let oy = y + h * 0.5 - (lo.z + hi.z) * 0.5 * k
+    plan(mut g.r.hud, g.map, x, y, w, h, 7.0 * u, INK, 0.70)
+    plan(mut g.r.hud, g.map, x, y, w, h, 2.6 * u, WHITE, 0.95)
+    let s = g.track.p[0]
+    let n = g.track.n[0]
+    line(mut g.r.hud, ox + (s.x * k + n.x * 7.0 * u), oy + (s.z * k + n.z * 7.0 * u), ox + (s.x * k - n.x * 7.0 * u), oy + (s.z * k - n.z * 7.0 * u), 2.4 * u, RED, 1.0)
+    let i = g.race.cars.len()
+    while i > 0 {
+        i -= 1
+        let d = g.race.cars[i]
+        let r = (if i == 0 { 6.0f32 } else { 3.8f32 }) * u
+        let px = ox + d.car.p.x * k
+        let py = oy + d.car.p.z * k
+        if i == 0 { panel(mut g.r.hud, px - r - 1.8 * u, py - r - 1.8 * u, (r + 1.8 * u) * 2.0, (r + 1.8 * u) * 2.0, WHITE, 1.0, r + 1.8 * u, 0.0) }
+        panel(mut g.r.hud, px - r, py - r, r * 2.0, r * 2.0, if i == 0 { RED } else { team_ink(d.who / 2) }, 1.0, r, 0.0)
+    }
+}
+
+fn Game.draw_track(mut g: Game, w: f32, h: f32, u: f32) {
+    let d = g.race.cars[0]
+    let c = d.car
+    let tall = h > w
+    let pad = (if tall { 18.0f32 } else { 28.0f32 }) * u
+    if !g.race.solo { g.tower(pad, pad, u, if g.touch || tall { 8 } else { 20 }) }
+    // Clock.
+    let cx = w - pad - (if g.touch { if tall { 0.0 } else { 118.0 * u } } else { 0.0 })
+    let cy = if g.touch && tall { pad + 50.0 * u } else { pad }
+    let cw = 192.0 * u
+    panel(mut g.r.hud, cx - cw, cy, cw, 70.0 * u, INK, 0.70, 0.0, 0.0)
+    write(mut g.r.hud, clock_text(d.lap_t), cx - 12.0 * u, cy + 11.0 * u, 20.0 * u, WHITE, 1.0, 1.0, 1.0, 0.0)
+    if g.trace_best.len() > 0 && d.lap > 1 { write(mut g.r.hud, gap_text(g.delta, 2), cx - cw + 12.0 * u, cy + 16.0 * u, 11.0 * u, if g.delta < 0.0 { LIME } else { v3(1.0, 0.45, 0.36) }, 1.0, 0.0, 1.0, 0.0) }
+    write(mut g.r.hud, "BEST", cx - cw + 12.0 * u, cy + 46.0 * u, 8.5 * u, DIM, 1.0, 0.0, 0.0, 0.0)
+    write(mut g.r.hud, if d.best > 0.0 { clock_text(d.best) } else { "NO TIME" }, cx - 12.0 * u, cy + 44.0 * u, 11.0 * u, if d.best > 0.0 && d.best <= g.race.best + 0.0001 { PLUM } else { WHITE }, 1.0, 1.0, 1.0, 0.0)
+    if g.race.solo && g.best[g.circuit.to_u64()] > 0 {
+        panel(mut g.r.hud, cx - cw, cy + 70.0 * u, cw, 26.0 * u, INK, 0.60, 0.0, 0.0)
+        write(mut g.r.hud, "RECORD", cx - cw + 12.0 * u, cy + 79.0 * u, 8.5 * u, DIM, 1.0, 0.0, 0.0, 0.0)
+        write(mut g.r.hud, clock_text(g.best[g.circuit.to_u64()].to_f32() / 1000.0), cx - 12.0 * u, cy + 77.0 * u, 11.0 * u, PLUM, 1.0, 1.0, 1.0, 0.0)
+    }
+    // The map.
+    if tall { g.minimap(w - pad - 150.0 * u, cy + 84.0 * u, 150.0 * u, 150.0 * u, u) } else if g.touch { g.minimap(cx - cw - 150.0 * u, pad - 6.0 * u, 128.0 * u, 128.0 * u, u) } else { g.minimap(w - pad - 190.0 * u, h - pad - 190.0 * u, 190.0 * u, 190.0 * u, u) }
+    // Dashboard, tyres and damage.
+    let k = u * (if g.touch && !tall { 0.80f32 } else { 1.0f32 })
+    // From the driver's seat the wheel has the middle of the picture.
+    let dx = if g.view == 2 && !g.touch { pad + 66.0 * k } else { w * 0.5 - 134.0 * k }
+    let dy = if tall && g.touch { h - 470.0 * u } else { h - pad - 122.0 * k }
+    g.dash(dx, dy, k)
+    tyre_mark(mut g.r.hud, dx - 34.0 * k, dy + 92.0 * k, 24.0 * k, c.compound, c.wear)
+    if c.damage > 0.08 {
+        write(mut g.r.hud, "WING", dx - 34.0 * k, dy + 34.0 * k, 8.0 * k, DIM, 1.0, 0.5, 0.0, 0.0)
+        write(mut g.r.hud, number(((1.0 - c.damage) * 100.0).to_u32()), dx - 34.0 * k, dy + 47.0 * k, 12.0 * k, if c.damage > 0.35 { RED } else { GOLD }, 1.0, 0.5, 1.0, 0.0)
+    }
+    if !g.race.solo && !g.touch {
+        write(mut g.r.hud, "P", dx + 286.0 * k, dy + 68.0 * k, 22.0 * k, DIM, 1.0, 0.0, 1.0, 0.0)
+        write(mut g.r.hud, number(d.place), dx + 306.0 * k, dy + 48.0 * k, 46.0 * k, WHITE, 1.0, 0.0, 1.0, 0.0)
+    }
+    // Five lights.
+    if g.race.t < 1.2 && g.race.t > -7.0 {
+        let on = g.race.lights
+        let a = 1.0 - smooth(0.5, 1.2, g.race.t)
+        let s = 46.0 * u
+        let x0 = w * 0.5 - s * 2.5
+        let y0 = (if tall { 260.0f32 } else { 74.0f32 }) * u
+        panel(mut g.r.hud, x0 - 8.0 * u, y0 - 8.0 * u, s * 5.0 + 16.0 * u, s + 16.0 * u, INK, 0.86 * a, 6.0 * u, 0.0)
+        for q in 0u32..5 {
+            let lx = x0 + (q.to_f32() + 0.5) * s
+            let ly = y0 + s * 0.5
+            let lit = q < on
+            let go = g.race.t >= 0.0
+            panel(mut g.r.hud, lx - 18.0 * u, ly - 18.0 * u, 36.0 * u, 36.0 * u, if lit { v3(1.0, 0.07, 0.04) } else if go { LIME } else { v3(0.11, 0.03, 0.03) }, a, 18.0 * u, 0.0)
+            if lit { glow(mut g.r.hud, lx, ly, 44.0 * u, v3(1.0, 0.08, 0.03), 0.55 * a) }
+        }
+    }
+    // The engineer.
+    if g.note_t > 0.0 {
+        let a = sat(g.note_t * 3.0) * sat((3.6 - g.note_t) * 6.0)
+        let size = 15.0 * u
+        let ww = wide_of(g.note, size, 1.0) + 62.0 * u
+        let nx = w * 0.5 - ww * 0.5
+        let ny = (if tall { 330.0f32 } else if g.race.t < 1.2 { 150.0f32 } else { 84.0f32 }) * u
+        let ink = match g.note_c { 1 => WHITE, 2 => LIME, 3 => GOLD, _ => WHITE }
+        panel(mut g.r.hud, nx, ny, ww, 38.0 * u, INK, 0.82 * a, 0.0, 0.0)
+        panel(mut g.r.hud, nx, ny, 4.0 * u, 38.0 * u, if g.note_c == 1 { RED } else { ink }, a, 0.0, 0.0)
+        for q in 0..4 {
+            let bh = (5.0 + 13.0 * absf(sinf(g.t * (9.0 + q.to_f32() * 2.3) + q.to_f32()))) * u
+            panel(mut g.r.hud, nx + (15.0 + q.to_f32() * 6.0) * u, ny + 19.0 * u - bh * 0.5, 3.0 * u, bh, RED, a, 0.0, 0.0)
+        }
+        write(mut g.r.hud, g.note, nx + 48.0 * u, ny + 12.0 * u, size, ink, a, 0.0, 1.0, 0.0)
+    }
+    if c.fwd().dot(g.track.d[c.at]) < -0.3 && c.speed() > 3.0 { write(mut g.r.hud, "WRONG WAY", w * 0.5, h * 0.36, 38.0 * u, RED, 1.0, 0.5, 1.0, 0.0) }
+    if d.pit == 3 {
+        write(mut g.r.hud, "HOLD", w * 0.5, h * 0.30, 24.0 * u, WHITE, 1.0, 0.5, 1.0, 0.0)
+        write(mut g.r.hud, gap_text(fmax(d.pit_t, 0.0), 1)[1..], w * 0.5, h * 0.30 + 36.0 * u, 46.0 * u, RED, 1.0, 0.5, 1.0, 0.0)
+    }
+    if g.touch { g.buttons(w, h, u) } else if g.race.t < 6.0 && g.race.t > -90.0 && g.clock < 14.0 {
+        write(mut g.r.hud, "ARROWS  DRIVE     SPACE  WING     SHIFT  BATTERY     P  PITS     C  CAMERA     ESC  PAUSE", w * 0.5, dy - 26.0 * u, 8.5 * u, WHITE, 0.75, 0.5, 0.0, 0.0)
+    }
+}
+
+fn Game.buttons(mut g: Game, w: f32, h: f32, u: f32) {
+    let d = g.race.cars[0]
+    for k in 0u32..6 {
+        let (x, y, r) = touch_button(k, w, h, u)
+        if k == 3 && g.race.solo { continue }
+        let on = match k { 0 => g.pad.brake > 0.1, 1 => d.car.boosting, 2 => d.car.flap > 0.5, 3 => d.pit > 0, _ => false }
+        let live = match k { 2 => d.wing, 1 => d.car.cell > 0.05, _ => true }
+        panel(mut g.r.hud, x - r, y - r, r * 2.0, r * 2.0, if on { match k { 0 => RED, 1 => GOLD, _ => LIME } } else { INK }, if on { 0.75 } else { 0.42 }, r, 0.0)
+        frame(mut g.r.hud, x - r, y - r, r * 2.0, r * 2.0, if k == 2 && live { LIME } else { WHITE }, if live { 0.75 } else { 0.20 }, r, 0.0, 2.0 * u)
+        if k < 4 { write(mut g.r.hud, match k { 0 => "BRAKE", 1 => "BOOST", 2 => "WING", _ => "PIT" }, x, y - 6.0 * u, (if k == 0 { 14.0f32 } else { 11.0f32 }) * u, WHITE, if live { 1.0 } else { 0.35 }, 0.5, 1.0, 0.0) }
+        if k == 4 {
+            frame(mut g.r.hud, x - 10.0 * u, y - 6.0 * u, 20.0 * u, 13.0 * u, WHITE, 0.9, 2.0 * u, 0.0, 2.0 * u)
+            panel(mut g.r.hud, x - 3.0 * u, y - 2.5 * u, 6.0 * u, 6.0 * u, WHITE, 0.9, 3.0 * u, 0.0)
+        }
+        if k == 5 { for q in 0..2 { panel(mut g.r.hud, x - 7.0 * u + q.to_f32() * 9.0 * u, y - 8.0 * u, 5.0 * u, 16.0 * u, WHITE, 0.95, 0.0, 0.0) } }
+    }
+    // Where the thumb is.
+    if g.stick > 0.0 || g.race.t < 5.0 {
+        let x = if g.stick > 0.0 { g.stick_x } else { 160.0 * u }
+        let y = h - (if h > w { 160.0f32 } else { 96.0f32 }) * u
+        panel(mut g.r.hud, x - 92.0 * u, y - 2.0 * u, 184.0 * u, 4.0 * u, WHITE, 0.28, 2.0 * u, 0.0)
+        let t = x - g.pad.steer * 88.0 * u
+        panel(mut g.r.hud, t - 24.0 * u, y - 24.0 * u, 48.0 * u, 48.0 * u, WHITE, 0.30, 24.0 * u, 0.0)
+        frame(mut g.r.hud, t - 24.0 * u, y - 24.0 * u, 48.0 * u, 48.0 * u, WHITE, 0.85, 24.0 * u, 0.0, 2.0 * u)
+        if g.stick <= 0.0 { write(mut g.r.hud, "SLIDE TO STEER", x, y + 36.0 * u, 9.0 * u, WHITE, 0.8, 0.5, 0.0, 0.0) }
+    }
+}
+
+fn Game.draw_grid(mut g: Game, w: f32, h: f32, u: f32) {
+    let e = g.clock
+    let tall = h > w
+    let mx = (if tall { 30.0f32 } else { 56.0f32 }) * u
+    let a = sat(e * 2.0) * sat((GRID_SHOW - e) * 3.0)
+    fade(mut g.r.hud, 0.0, h - 280.0 * u, w, 280.0 * u, INK, 0.0, 0.86 * a, false)
+    let y = h - 150.0 * u
+    if e < 3.8 {
+        write(mut g.r.hud, if g.session == S_SEASON { joined(joined("ROUND ", number(g.round + 1)), " OF 5") } else { track_line(g.circuit) }, mx, y - 28.0 * u, 13.0 * u, RED, a, 0.0, 1.0, 0.0)
+        fitted(mut g.r.hud, track_name(g.circuit), mx - 2.0 * u, y, 62.0 * u, w - mx * 2.0 - (if tall { 0.0 } else { 260.0 * u }), WHITE, a, 0.20)
+        write(mut g.r.hud, joined(number(g.race.laps.to_u32()), " LAPS"), mx, y + 82.0 * u, 13.0 * u, WHITE, a, 0.0, 0.0, 0.0)
+        if tall { plan(mut g.r.hud, g.map, mx, 60.0 * u, 260.0 * u, 260.0 * u, 5.0 * u, RED, a) } else { plan(mut g.r.hud, g.map, w - mx - 210.0 * u, h - 262.0 * u, 210.0 * u, 210.0 * u, 5.0 * u, RED, a) }
+        return
+    }
+    if e < 6.9 {
+        // Front rows.
+        write(mut g.r.hud, "STARTING GRID", mx, y - 34.0 * u, 13.0 * u, RED, a, 0.0, 1.0, 0.0)
+        for p in 1u32..7 {
+            for i in 0..g.race.cars.len() {
+                let d = g.race.cars[i]
+                if d.place != p { continue }
+                let col = ((p - 1) / 2).to_f32()
+                let row = ((p - 1) % 2).to_f32()
+                let x = mx + col * (if tall { 190.0f32 } else { 250.0f32 }) * u
+                let yy = y + row * 44.0 * u
+                let s = sat(e * 3.0 - 11.4 - p.to_f32() * 0.5)
+                write(mut g.r.hud, number(p), x + 20.0 * u, yy, 24.0 * u, WHITE, a * s, 0.5, 1.0, 0.0)
+                panel(mut g.r.hud, x + 42.0 * u, yy - 1.0 * u, 4.0 * u, 26.0 * u, team_ink(d.who / 2), a * s, 0.0, 0.0)
+                write(mut g.r.hud, driver_name(d.who), x + 56.0 * u, yy, 12.5 * u, WHITE, a * s, 0.0, 1.0, 0.0)
+                write(mut g.r.hud, team_name(d.who / 2), x + 56.0 * u, yy + 18.0 * u, 9.5 * u, DIM, a * s, 0.0, 0.0, 0.0)
+            }
+        }
+        return
+    }
+    let d = g.race.cars[0]
+    write(mut g.r.hud, team_name(g.team), mx, y - 28.0 * u, 13.0 * u, team_ink(g.team), a, 0.0, 1.0, 0.0)
+    write(mut g.r.hud, driver_name(d.who), mx - 2.0 * u, y, 54.0 * u, WHITE, a, 0.0, 1.0, 0.20)
+    write(mut g.r.hud, joined("STARTS P", number(d.place)), mx, y + 74.0 * u, 13.0 * u, WHITE, a, 0.0, 0.0, 0.0)
+}
+
+fn Game.draw_result(mut g: Game, w: f32, h: f32, u: f32) {
+    let tall = h > w
+    let d = g.race.cars[0]
+    let a = sat(g.clock * 1.5)
+    let mx = (if tall { 30.0f32 } else { 56.0f32 }) * u
+    fade(mut g.r.hud, 0.0, 0.0, if tall { w } else { 640.0 * u }, h, INK, 0.90 * a, if tall { 0.70 * a } else { 0.0 }, !tall)
+    let won = d.place == 1
+    write(mut g.r.hud, if won { "WINNER" } else if d.place <= 3 { "ON THE PODIUM" } else { "FINISHED" }, mx, 52.0 * u, 13.0 * u, if won { GOLD } else { RED }, a, 0.0, 1.0, 0.0)
+    write(mut g.r.hud, joined("P", number(d.place)), mx - 3.0 * u, 76.0 * u, 72.0 * u, WHITE, a, 0.0, 1.0, 0.20)
+    let tx = mx + 200.0 * u
+    write(mut g.r.hud, joined(track_name(g.circuit), "  GRAND PRIX"), tx, 82.0 * u, 10.0 * u, DIM, a, 0.0, 0.0, 0.0)
+    write(mut g.r.hud, joined("BEST LAP  ", clock_text(d.best)), tx, 104.0 * u, 13.0 * u, if g.record { PLUM } else { WHITE }, a, 0.0, 1.0, 0.0)
+    write(mut g.r.hud, joined(joined("+", number(points_for(d.place))), " POINTS"), tx, 128.0 * u, 13.0 * u, WHITE, a, 0.0, 1.0, 0.0)
+    let lead: f32 = 0.0
+    for q in g.race.cars { if q.place == 1 { lead = q.done } }
+    let rows: u32 = if tall { 20 } else { 12 }
+    let rh = 30.0 * u
+    for p in 1u32..rows + 1 {
+        for i in 0..g.race.cars.len() {
+            let q = g.race.cars[i]
+            if q.place != p { continue }
+            let s = sat(g.clock * 5.0 - p.to_f32() * 0.35) * a
+            let y = 184.0 * u + (p - 1).to_f32() * rh
+            let ww = if tall { w - mx * 2.0 } else { 470.0 * u }
+            panel(mut g.r.hud, mx, y, ww, rh - 3.0 * u, if i == 0 { RED } else { INK }, if i == 0 { 0.95 * s } else { 0.66 * s }, 0.0, 0.0)
+            write(mut g.r.hud, number(p), mx + 28.0 * u, y + 8.0 * u, 12.0 * u, WHITE, s, 1.0, 1.0, 0.0)
+            panel(mut g.r.hud, mx + 38.0 * u, y + 5.0 * u, 4.0 * u, rh - 13.0 * u, if i == 0 { WHITE } else { team_ink(q.who / 2) }, s, 0.0, 0.0)
+            write(mut g.r.hud, driver_name(q.who), mx + 54.0 * u, y + 8.0 * u, 12.0 * u, WHITE, s, 0.0, 1.0, 0.0)
+            write(mut g.r.hud, team_name(q.who / 2), mx + 176.0 * u, y + 9.5 * u, 9.0 * u, if i == 0 { WHITE } else { DIM }, s, 0.0, 0.0, 0.0)
+            let text = if q.done <= 0.0 { "ON TRACK" } else if p == 1 { clock_text(q.done) } else { gap_text(q.done - lead, 3) }
+            write(mut g.r.hud, text, mx + ww - 54.0 * u, y + 8.0 * u, 11.0 * u, WHITE, s, 1.0, 1.0, 0.0)
+            let pt = points_for(p)
+            if pt > 0 { write(mut g.r.hud, number(pt), mx + ww - 14.0 * u, y + 8.0 * u, 12.0 * u, GOLD, s, 1.0, 1.0, 0.0) }
+        }
+    }
+    if g.clock > 1.2 { write(mut g.r.hud, if g.touch { "TAP TO CONTINUE" } else { "ENTER TO CONTINUE" }, w - mx, h - 44.0 * u, 12.0 * u, WHITE, 0.65 + 0.35 * sinf(g.t * 4.0), 1.0, 1.0, 0.0) }
+}
+
+pub fn Game.interface(mut g: Game) {
+    let w = g.r.w.to_f32()
+    let h = g.r.h.to_f32()
+    let u = unit(g.r.w, g.r.h)
+    if g.free { return }
+    match g.mode {
+        0 => { g.draw_menu(w, h, u) }
+        1 => {
+            panel(mut g.r.hud, 0.0, 0.0, w, h, INK, 1.0, 0.0, 0.0)
+            let s = fmin(w, h) * 0.46
+            plan(mut g.r.hud, g.outlines[g.circuit.to_u64()], w * 0.5 - s * 0.5, h * 0.44 - s * 0.5, s, s, 16.0 * u, RED, 0.22)
+            plan(mut g.r.hud, g.outlines[g.circuit.to_u64()], w * 0.5 - s * 0.5, h * 0.44 - s * 0.5, s, s, 6.0 * u, RED, 1.0)
+            write(mut g.r.hud, track_name(g.circuit), w * 0.5, h * 0.44 + s * 0.5 + 34.0 * u, 34.0 * u, WHITE, 1.0, 0.5, 1.0, 0.20)
+            write(mut g.r.hud, track_line(g.circuit), w * 0.5, h * 0.44 + s * 0.5 + 84.0 * u, 11.0 * u, DIM, 1.0, 0.5, 0.0, 0.0)
+        }
+        2 => { g.draw_grid(w, h, u) }
+        3 => { g.draw_track(w, h, u) }
+        _ => { g.draw_result(w, h, u) }
+    }
+    if g.paused {
+        panel(mut g.r.hud, 0.0, 0.0, w, h, INK, 0.70, 0.0, 0.0)
+        write(mut g.r.hud, "PAUSED", w * 0.5, h * 0.5 - 130.0 * u, 44.0 * u, WHITE, 1.0, 0.5, 1.0, 0.20)
+        for k in 0u32..3 {
+            let b = pause_box(k, w, h, u)
+            panel(mut g.r.hud, b.0, b.1, b.2, b.3, if k == 0 { RED } else { SLATE }, 1.0, 0.0, 0.0)
+            write(mut g.r.hud, match k { 0 => "CONTINUE", 1 => "RESTART", _ => "BACK TO THE GARAGE" }, w * 0.5, b.1 + 19.0 * u, 14.0 * u, WHITE, 1.0, 0.5, 1.0, 0.0)
+        }
+    }
+}

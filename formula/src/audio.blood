@@ -1,0 +1,563 @@
+/// The mixer. Engines are built from nothing but firing pulses: ten cylinders, two exhausts, the pipes
+/// that ring behind them. Tyres, wind, rain and impacts are recordings that arrive from the page as
+/// plain samples. Distance, Doppler, the echo of the stands and the final limiter all happen here.
+namespace formula
+
+/// A two-pole state-variable filter.
+@derive(Copy)
+pub struct Svf { pub lo: f32 = 0.0, pub band: f32 = 0.0 }
+@inline fn Svf.run(mut s: Svf, x: f32, f: f32, damp_: f32) -> f32 {
+    s.lo += f * s.band
+    let hi = x - s.lo - damp_ * s.band
+    s.band += f * hi
+    s.lo
+}
+@inline fn tune(hz: f32, sr: f32) -> f32 { fmin(6.2831853 * hz / sr, 0.85) }
+
+/// An engine: where its crank is, what is asked of it, and the state of its two pipes.
+@derive(Copy)
+pub struct Motor {
+    pub rpm: f32 = 0.3, pub load: f32 = 0.0, pub gain: f32 = 0.0, pub pan: f32 = 0.0, pub shift: f32 = 1.0,
+    pub want_rpm: f32 = 0.3, pub want_load: f32 = 0.0, pub want_gain: f32 = 0.0, pub want_pan: f32 = 0.0, pub want_shift: f32 = 1.0,
+    pub crank: f32 = 0.0, pub sway: f32 = 0.0, pub breath: f32 = 0.0, pub whine: f32 = 0.0,
+    pub ring: [Svf; 6] = [Svf {}; 6], pub open: [Svf; 2] = [Svf {}; 2], pub dc: [f32; 2] = [0.0; 2],
+}
+
+@derive(Copy)
+pub struct Voice { pub clip: u32 = 0, pub pos: f32 = 0.0, pub rate: f32 = 1.0, pub l: f32 = 0.0, pub r: f32 = 0.0, pub live: bool = false }
+
+/// A looping bed that fades toward a target level.
+@derive(Copy)
+pub struct Bed { pub clip: u32 = 0, pub pos: f32 = 0.0, pub gain: f32 = 0.0, pub want: f32 = 0.0, pub rate: f32 = 1.0, pub want_rate: f32 = 1.0, pub pan: f32 = 0.0, pub want_pan: f32 = 0.0, pub wide: bool = false }
+
+pub const BED_CITY: u64 = 0
+pub const BED_SEA: u64 = 1
+pub const BED_RAIN: u64 = 2
+pub const BED_ROAD: u64 = 3
+pub const BED_WIND: u64 = 4
+pub const BED_NITRO: u64 = 5
+pub const BED_SCRAPE: u64 = 6
+pub const BED_SQUEAL: u64 = 7
+pub const BED_WET: u64 = 8
+const HALL: u64 = 8192
+const CYCLE: u64 = 4096
+/// Revs a minute at the red line.
+const REVS: f32 = 18600.0
+
+pub struct Synth {
+    pub sr: f32
+    pub k: f32
+    pub data: Vec<f32>
+    pub first: [u32; 128]
+    pub count: [u32; 128]
+    pub seed: u32
+    pub motors: [Motor; 4]
+    pub beds: [Bed; 9]
+    pub voices: [Voice; 20]
+    pub hall: Vec<f32>
+    pub hall_i: u64
+    pub hall_lp: [f32; 8]
+    pub wet: f32
+    pub want_wet: f32
+    pub hush: f32
+    pub want_hush: f32
+    pub muffle: [Svf; 2]
+    pub limit: f32
+    /// One full engine cycle of each bank: pulses on full throttle, then closed.
+    pub fire: Vec<f32>
+    /// Crowd and road texture made from filtered noise.
+    pub crowd: [Svf; 4], pub swell: [f32; 4], pub want_crowd: f32, pub cheer: f32,
+    pub kerb: f32, pub want_kerb: f32, pub grit: f32, pub want_grit: f32, pub beat: f32, pub speed: f32, pub low: [Svf; 2],
+}
+
+@overflow(wrap)
+fn Synth.noise(mut s: Synth) -> f32 {
+    s.seed = s.seed * 1664525 + 1013904223
+    (s.seed >> 9).to_f32() * 0.000000238418579 - 1.0
+}
+
+pub fn Synth.new(sr: f32) -> Synth {
+    let beds: [Bed; 9] = [Bed {}; 9]
+    let ids: [u32; 9] = [CL_CITY, CL_SEA, CL_RAIN, CL_ROAD, CL_WIND, CL_NITRO, CL_SCRAPE, CL_SQUEAL, CL_WETSLIDE]
+    for i in 0..9 { beds[i] = Bed { clip: ids[i], wide: i < 5 || i == 8 } }
+    Synth {
+        sr, k: sr / 48000.0, data: [], first: [0; 128], count: [0; 128], seed: 9, motors: [Motor {}; 4], beds, voices: [Voice {}; 20],
+        hall: Vec.filled<f32>(HALL * 8, 0.0), hall_i: 0, hall_lp: [0.0; 8], wet: 0.1, want_wet: 0.1, hush: 1.0, want_hush: 1.0, muffle: [Svf {}; 2], limit: 1.0, fire: pulses(),
+        crowd: [Svf {}; 4], swell: [0.0; 4], want_crowd: 0.0, cheer: 0.0, kerb: 0.0, want_kerb: 0.0, grit: 0.0, want_grit: 0.0, beat: 0.0, speed: 0.0, low: [Svf {}; 2],
+    }
+}
+
+/// Takes ownership of one recording, already at the output rate.
+pub fn Synth.clip(mut s: Synth, id: u32, x: [f32]) {
+    if id >= 128 { return }
+    s.first[id.to_u64()] = s.data.len().to_u32()
+    s.count[id.to_u64()] = x.len().to_u32()
+    for v in x { s.data.push(v) }
+    // Silence between clips keeps interpolation at the edges clean.
+    for _ in 0..8 { s.data.push(0.0) }
+}
+
+@inline fn Synth.at(s: Synth, clip: u32, pos: f32) -> f32 {
+    let n = s.count[clip.to_u64()]
+    if pos < 1.0 || pos + 3.0 >= n.to_f32() { return 0.0 }
+    let i = pos.to_u32()
+    let f = pos - i.to_f32()
+    let b = (s.first[clip.to_u64()] + i).to_u64()
+    let a = s.data[b - 1]
+    let c = s.data[b]
+    let d = s.data[b + 1]
+    let e = s.data[b + 2]
+    // Cubic interpolation: pitch changes stay free of grit.
+    c + 0.5 * f * (d - a + f * (2.0 * a - 5.0 * c + 4.0 * d - e + f * (3.0 * (c - d) + e - a)))
+}
+
+fn Synth.looped(s: Synth, clip: u32, pos: f32) -> f32 { s.at(clip, pos + 4800.0 * s.k) }
+
+pub fn Synth.play(mut s: Synth, clip: u32, gain: f32, pan: f32, rate: f32) {
+    let best: u64 = 0
+    let oldest: f32 = -1.0
+    for i in 0..20 {
+        let v = s.voices[i]
+        if !v.live {
+            best = i
+            oldest = 1e9
+        } else if v.pos > oldest && oldest < 1e8 {
+            best = i
+            oldest = v.pos
+        }
+    }
+    let p = clampf(pan, -1.0, 1.0)
+    s.voices[best] = Voice { clip, pos: 1.0, rate, l: gain * (1.0 - 0.7 * fmax(p, 0.0)), r: gain * (1.0 + 0.7 * fmin(p, 0.0)), live: true }
+}
+
+/// Ten firings per two turns of the crank, five to a bank. No two cylinders breathe quite alike, and that
+/// unevenness is what gives the scream its grain. Four tables: left and right bank, open and shut.
+fn pulses() -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(CYCLE * 4, 0.0f32)
+    let gain: [f32; 10] = [1.00, 0.93, 0.86, 1.05, 0.97, 0.88, 1.03, 0.91, 0.84, 1.02]
+    let late: [f32; 10] = [0.0, 0.0016, -0.0011, 0.0009, -0.0018, 0.0013, 0.0, -0.0014, 0.0019, -0.0007]
+    for q in 0..4 {
+        let bank = q % 2
+        let shut = q > 1
+        let wide: f32 = if shut { 0.0085 } else { 0.0040 }
+        for c in 0..10 {
+            // Each pipe hears its own five loudly and the other five through the crossover.
+            let own: f32 = if c % 2 == bank { 1.0 } else { 0.20 }
+            let at = c.to_f32() / 10.0 + late[c] * (if shut { 2.5f32 } else { 1.0f32 }) + 0.05
+            let g = own * (if shut { 0.45 + 1.4 * fmax(gain[c] - 0.84, 0.0) * 2.0 } else { gain[c] })
+            let n = (wide * 7.0 * CYCLE.to_f32()).to_i32()
+            let mid = (at * CYCLE.to_f32()).to_i32()
+            for j in -n..n + 1 {
+                let x = (j.to_f32() + mid.to_f32() - at * CYCLE.to_f32()) / CYCLE.to_f32() / wide
+                // A sharp rise, then the pull of the gas that follows it.
+                let y = expf(-x * x * 0.5) - 0.62 * expf(-(x - 2.2) * (x - 2.2) * 0.22)
+                let k = ((mid + j + CYCLE.to_i32() * 2) % CYCLE.to_i32()).to_u64()
+                out[q * CYCLE + k] += y * g
+            }
+        }
+    }
+    out
+}
+@inline fn Synth.cycle(s: Synth, q: u64, x: f32) -> f32 {
+    let p = x * CYCLE.to_f32()
+    let i = p.to_u64() % CYCLE
+    let f = p - floorf(p)
+    let a = s.fire[q * CYCLE + i]
+    a + (s.fire[q * CYCLE + (i + 1) % CYCLE] - a) * f
+}
+/// Soft saturation that never folds.
+@inline fn drive(x: f32) -> f32 { x / (1.0 + x * x * 0.55).sqrt() }
+
+/// One sample of an engine, both pipes. `near` adds the detail only the driver hears.
+fn Synth.engine(mut s: Synth, q: u64, near: bool) -> (f32, f32) {
+    let m = s.motors[q]
+    let ease = 60.0 / s.sr
+    m.gain += (m.want_gain - m.gain) * ease * 0.12
+    if m.gain < 0.002 && m.want_gain < 0.002 {
+        s.motors[q] = m
+        return (0.0, 0.0)
+    }
+    m.rpm += (m.want_rpm - m.rpm) * ease * 0.42
+    m.load += (m.want_load - m.load) * ease * 0.34
+    m.pan += (m.want_pan - m.pan) * ease * 0.15
+    m.shift += (m.want_shift - m.shift) * ease * 0.12
+    // The crank never turns perfectly evenly.
+    m.sway = m.sway * 0.9994 + s.noise() * 0.0006
+    let revs = clampf(m.rpm, 0.16, 1.06) * REVS
+    m.crank += revs * m.shift / 120.0 / s.sr * (1.0 + m.sway * (if m.rpm < 0.4 { 0.55f32 } else { 0.20f32 }))
+    if m.crank >= 1.0 { m.crank -= 1.0 }
+    let load = clampf(m.load, 0.0, 1.0)
+    let up = sat((m.rpm - 0.25) * 1.33)
+    m.breath += (s.noise() - m.breath) * (0.30 + 0.45 * up)
+    let l = s.cycle(0, m.crank) * load + s.cycle(2, m.crank) * (1.0 - load) * 0.8
+    let x2 = m.crank + 0.0013 + m.sway * 0.010
+    if x2 >= 1.0 { x2 -= 1.0 } else if x2 < 0.0 { x2 += 1.0 }
+    let r = if near { s.cycle(1, x2) * load + s.cycle(3, x2) * (1.0 - load) * 0.8 } else { l }
+    // Gas noise rides on the pulses.
+    l += m.breath * (0.05 + absf(l) * 0.34) * (0.35 + 0.65 * load)
+    if near { r += m.breath * (0.05 - absf(r) * 0.32) * (0.35 + 0.65 * load) }
+    let hard = 1.1 + 2.1 * load * (0.4 + 0.6 * up)
+    // The pipes: a tuned length that howls near the top, a body, and the edge of the tailpipe.
+    let f0 = tune(620.0, s.sr)
+    let f1 = tune(1480.0 + 260.0 * load, s.sr)
+    let f2 = tune(3300.0 + 700.0 * up, s.sr)
+    let cut = tune(900.0 + 1700.0 * up + 4300.0 * load * (0.25 + 0.75 * up), s.sr)
+    let out: [f32; 2] = [0.0; 2]
+    for k in 0..(if near { 2u64 } else { 1u64 }) {
+        let x = drive((if k == 0 { l } else { r }) * hard)
+        let _ = m.ring[k].run(x, f0, 0.55)
+        let _ = m.ring[2 + k].run(x, f1, 0.34)
+        let _ = m.ring[4 + k].run(x, f2, 0.50)
+        let y = x * 0.24 + m.ring[k].band * (0.95 - 0.30 * up) + m.ring[2 + k].band * (0.26 + 0.44 * up) + m.ring[4 + k].band * (0.08 + 0.13 * up * load)
+        m.dc[k] += (y - m.dc[k]) * 0.004
+        out[k] = m.open[k].run(y - m.dc[k], cut, 1.05)
+    }
+    if !near { out[1] = out[0] }
+    if near {
+        // Straight-cut gears sing above it all.
+        m.whine += revs * 31.0 / 60.0 / s.sr * 0.5
+        if m.whine >= 1.0 { m.whine -= 1.0 }
+        let w = sinf(m.whine * TAU) * (0.018 + 0.030 * (1.0 - load)) * up
+        out[0] += w
+        out[1] += w * 0.8
+    }
+    let g = m.gain * (0.46 + 0.54 * m.rpm) * (0.62 + 0.38 * load)
+    s.motors[q] = m
+    (out[0] * g, out[1] * g)
+}
+
+/// The stands: four bands of noise that swell and fall on their own, louder when there is something to see.
+fn Synth.stands(mut s: Synth) -> (f32, f32) {
+    let n = s.noise()
+    let hz: [f32; 4] = [420.0, 760.0, 1250.0, 2300.0]
+    let l: f32 = 0.0
+    let r: f32 = 0.0
+    for k in 0..4 {
+        s.swell[k] = s.swell[k] * 0.99994 + s.noise() * 0.011
+        let _ = s.crowd[k].run(n, tune(hz[k] * (1.0 + s.cheer * 0.22), s.sr), 0.34)
+        let y = s.crowd[k].band * (0.55 + clampf(s.swell[k], -0.45, 0.9))
+        if k % 2 == 0 {
+            l += y
+            r += y * 0.45
+        } else {
+            r += y
+            l += y * 0.45
+        }
+    }
+    (l, r)
+}
+
+/// Reads one message from the game. Layout is written by `Game.sound`.
+pub fn Synth.listen(mut s: Synth, p: [f32]) {
+    let mode = p[0].to_u32()
+    s.want_hush = if p[14] > 0.5 { 0.0 } else { 1.0 }
+    s.motors[0].want_rpm = p[1]
+    s.motors[0].want_load = p[2]
+    s.motors[0].want_gain = p[7]
+    s.motors[0].want_pan = p[13]
+    s.motors[0].want_shift = p[15]
+    for k in 0..3 {
+        let q = 16 + k * 5
+        // A slot that changes car starts from silence.
+        let new_ = p[q + 3] != s.motors[k + 1].whine
+        if new_ && s.motors[k + 1].gain > 0.02 { s.motors[k + 1].want_gain = 0.0 } else {
+            if new_ {
+                s.motors[k + 1].whine = p[q + 3]
+                s.motors[k + 1].rpm = p[q]
+                s.motors[k + 1].shift = p[q + 4]
+                s.motors[k + 1].pan = p[q + 2]
+            }
+            s.motors[k + 1].want_gain = p[q + 1]
+            s.motors[k + 1].want_rpm = p[q]
+            s.motors[k + 1].want_pan = p[q + 2]
+            s.motors[k + 1].want_load = p[32 + k]
+            s.motors[k + 1].want_shift = p[q + 4]
+        }
+    }
+    let v = sat(p[3] / 92.0)
+    let wet = p[11]
+    let slide = p[4]
+    s.speed = p[3]
+    s.beds[BED_CITY].want = p[8]
+    s.beds[BED_SEA].want = p[9]
+    s.beds[BED_RAIN].want = p[6] * 0.8
+    s.beds[BED_ROAD].want = v * (0.75 + wet * 0.3)
+    s.beds[BED_ROAD].want_rate = 0.70 + v * 0.75
+    s.beds[BED_WIND].want = v * v * 1.05
+    s.beds[BED_WIND].want_rate = 0.75 + v * 0.60
+    s.beds[BED_NITRO].want = p[5] * 0.30
+    s.beds[BED_NITRO].want_rate = 1.35
+    s.beds[BED_SCRAPE].want = p[10] * 0.85
+    s.beds[BED_SCRAPE].want_rate = 0.85 + v * 0.4
+    s.beds[BED_SQUEAL].want = slide * (1.0 - wet * 0.93) * 0.50
+    s.beds[BED_SQUEAL].want_rate = 0.92 + slide * 0.20 + v * 0.12
+    s.beds[BED_WET].want = slide * wet + v * wet * 0.45
+    s.beds[BED_WET].want_rate = 0.85 + v * 0.35
+    s.want_crowd = p[12]
+    s.cheer = p[36]
+    s.want_kerb = p[37]
+    s.want_grit = p[38]
+    s.want_wet = p[39]
+    let n = p[47].to_u32()
+    if mode < 99 {
+        for k in 0..fmin(n.to_f32(), 10.0).to_u64() {
+            let q = 48 + k * 4
+            s.play(p[q].to_u32(), p[q + 1], p[q + 2], p[q + 3])
+        }
+    }
+}
+
+pub fn Synth.render(mut s: Synth, mut out: [f32]) {
+    let sr = s.sr
+    let taps: [u64; 8] = [1433, 1867, 2473, 3109, 3911, 4783, 5881, 7019]
+    let ease = 60.0 / sr
+    for i in 0..out.len() / 2 {
+        {
+            let own = s.engine(0, true)
+            let p0 = s.motors[0].pan
+            let l = own.0 * (1.0 - fmax(p0, 0.0) * 0.8)
+            let r = own.1 * (1.0 + fmin(p0, 0.0) * 0.8)
+            for k in 1..4 {
+                let x = s.engine(k, false).0
+                let pan = s.motors[k].pan
+                l += x * (1.0 - fmax(pan, 0.0) * 0.8)
+                r += x * (1.0 + fmin(pan, 0.0) * 0.8)
+            }
+            // Kerbs knock at the rate their ribs pass; gravel hisses and spits.
+            s.kerb += (s.want_kerb - s.kerb) * ease * 0.30
+            s.grit += (s.want_grit - s.grit) * ease * 0.22
+            if s.kerb > 0.003 || s.grit > 0.003 {
+                s.beat += s.speed / 1.35 / sr
+                if s.beat >= 1.0 { s.beat -= 1.0 }
+                let n = s.noise()
+                let knock = expf(-s.beat * 7.0) * (0.75 + 0.25 * n)
+                let _ = s.low[0].run(knock * s.kerb * 1.6, tune(150.0 + s.speed * 2.0, sr), 0.45)
+                let spit = if absf(n) > 0.965 { n * 2.4 } else { n * 0.16 }
+                let _ = s.low[1].run(spit * s.grit, tune(1500.0, sr), 0.8)
+                let y = s.low[0].band * 1.3 + s.low[1].band * 0.9 + s.low[1].lo * 0.5
+                l += y
+                r += y
+            }
+            let send = (l + r) * 0.5
+            if s.want_crowd > 0.004 {
+                let c = s.stands()
+                l += c.0 * s.want_crowd
+                r += c.1 * s.want_crowd
+            }
+            for k in 0..9 {
+                let b = s.beds[k]
+                b.gain += (b.want - b.gain) * ease * (if k < 5 { 0.05f32 } else { 0.22f32 })
+                if b.gain > 0.0015 {
+                    b.rate += (b.want_rate - b.rate) * ease * 0.12
+                    b.pan += (b.want_pan - b.pan) * ease * 0.12
+                    let n = clip_loop(b.clip) * s.k
+                    b.pos += b.rate
+                    if b.pos >= n { b.pos -= n }
+                    let x = s.looped(b.clip, b.pos) * b.gain
+                    if b.wide {
+                        // The same bed half a loop apart in each ear makes a wide, natural field.
+                        let o = b.pos + n * 0.5
+                        if o >= n { o -= n }
+                        let y = s.looped(b.clip, o) * b.gain
+                        l += x * 0.92 + y * 0.12
+                        r += y * 0.92 + x * 0.12
+                    } else {
+                        l += x * (1.0 - fmax(b.pan, 0.0) * 0.75)
+                        r += x * (1.0 + fmin(b.pan, 0.0) * 0.75)
+                        send += x * 0.8
+                    }
+                }
+                s.beds[k] = b
+            }
+            for k in 0..20 {
+                if s.voices[k].live {
+                    let v = s.voices[k]
+                    let x = s.at(v.clip, v.pos)
+                    let dry = v.clip >= CL_MOVE && v.clip <= CL_LOSE || v.clip >= CL_RADIO_START
+                    l += x * v.l
+                    r += x * v.r
+                    if !dry { send += x * (v.l + v.r) * 0.55 }
+                    v.pos += v.rate
+                    if v.pos + 4.0 >= s.count[v.clip.to_u64()].to_f32() { v.live = false }
+                    s.voices[k] = v
+                }
+            }
+
+            // Eight delay lines feeding each other: walls of the street, or the bore of the tunnel.
+            s.wet += (s.want_wet - s.wet) * ease * 0.06
+            let sum: f32 = 0.0
+            let g: [f32; 8] = [0.0; 8]
+            for k in 0..8 {
+                let at = (s.hall_i + HALL - taps[k]) % HALL + k * HALL
+                s.hall_lp[k] += (s.hall[at] - s.hall_lp[k]) * 0.46
+                g[k] = s.hall_lp[k]
+                sum += g[k]
+            }
+            let back = 0.52 + 0.52 * s.wet
+            for k in 0..8 { s.hall[s.hall_i + k * HALL] = send * 0.30 + (g[k] - sum * 0.25) * back }
+            s.hall_i = (s.hall_i + 1) % HALL
+            l += (g[0] + g[2] - g[4] + g[6]) * s.wet
+            r += (g[1] - g[3] + g[5] + g[7]) * s.wet
+
+            // Pausing closes a filter over the world instead of cutting it dead.
+            s.hush += (s.want_hush - s.hush) * ease * 0.10
+            if s.hush < 0.995 {
+                let f = tune(240.0 + 14000.0 * s.hush * s.hush, sr)
+                l = s.muffle[0].run(l, f, 1.3) * (0.25 + 0.75 * s.hush)
+                r = s.muffle[1].run(r, f, 1.3) * (0.25 + 0.75 * s.hush)
+            }
+            l *= 0.86
+            r *= 0.86
+            let peak = fmax(absf(l), absf(r))
+            let want = if peak > 0.80 { 0.80 / peak } else { 1.0f32 }
+            s.limit = if want < s.limit { s.limit + (want - s.limit) * 0.10 } else { s.limit + (want - s.limit) * 0.00012 }
+            l *= s.limit
+            r *= s.limit
+            out[i * 2] = l / (1.0 + absf(l) * absf(l) * 0.12)
+            out[i * 2 + 1] = r / (1.0 + absf(r) * absf(r) * 0.12)
+        }
+    }
+}
+
+// ── the game's side ─────────────────────────────────────────────────────────────────────────────
+
+/// Queues one of `n` consecutive takes with a slight change of pitch, so nothing repeats exactly.
+pub fn Game.cue(mut g: Game, base: u32, n: u32, gain: f32, pan: f32) {
+    if g.cues.len() >= 10 { return }
+    let k = if n > 1 { (g.rng.f() * n.to_f32() * 0.999).to_u32() } else { 0u32 }
+    let rate = if base >= CL_MOVE && base <= CL_LOSE || base >= CL_RADIO_START { 1.0f32 } else { g.rng.range(0.93, 1.07) }
+    g.cues.push(Cue { clip: base + k, gain, pan, rate })
+}
+
+/// Music for the current moment; the page plays the file, the game decides which and how loud.
+fn Game.song(g: Game) -> u32 {
+    if g.mode < M_GRID { return MU_GARAGE }
+    if g.mode == M_DONE { return MU_FINAL }
+    match g.circuit { 0 => MU_HEAT, 1 => MU_GOLD, 2 => MU_NEON, 3 => MU_RAIN, _ => MU_DRIFT }
+}
+
+/// Describes this moment to the mixer. One-shots are consumed.
+pub fn Game.sound(mut g: Game, mut o: [f32]) {
+    for k in 0..96 { o[k] = 0.0 }
+    o[15] = 1.0
+    let n = g.cues.len()
+    let out = g.mode >= M_GRID && g.race.cars.len() > 0
+    if out {
+        let c = g.race.cars[0].car
+        let speed = absf(c.speed())
+        let aboard = g.mode == M_RACE
+        let eye = g.cam.p
+        let ear = if aboard { c.v } else { V3 {} }
+        let side = g.cam.f.cross(g.cam.up).norm()
+        o[0] = g.mode.to_f32()
+        o[1] = c.rpm
+        // The spark is cut for an upshift and blipped for a downshift.
+        o[2] = if c.shift > 0.0 { if c.brake > 0.1 { 0.9 } else { 0.0 } } else { c.gas }
+        o[3] = if aboard { speed } else { 0.0 }
+        let slide = fmax(fmax(c.slide[0], c.slide[1]), fmax(c.slide[2], c.slide[3]))
+        o[4] = if aboard { slide } else { 0.0 }
+        o[5] = if c.boosting && aboard { 1.0 } else { 0.0 }
+        o[6] = fmax(g.sky.rain * 1.4, 0.0)
+        let quiet = 1.0 - 0.7 * sat(o[3] / 40.0)
+        if aboard {
+            o[7] = match g.view { 2 => 0.62f32, 1 => 0.60f32, _ => 0.54f32 }
+        } else {
+            let d = c.p.sub(eye)
+            o[7] = 0.62 / (1.0 + d.length() * 0.035)
+            o[13] = d.norm().dot(side) * 0.8
+            o[15] = clampf(1.0 - c.v.dot(d.norm()) / 343.0, 0.72, 1.36)
+        }
+        o[8] = (if g.circuit == O_OBSIDIAN { 0.30f32 } else { 0.0f32 }) * quiet
+        o[9] = if g.circuit == B_BASTION { 0.30 * quiet } else { 0.0 }
+        o[10] = if c.scrape > 0.3 && speed > 4.0 && aboard { sat(speed / 26.0) } else { 0.0 }
+        o[11] = g.sky.wet
+        o[14] = if g.paused { 1.0 } else { 0.0 }
+        // The start, the finish, and the stands along the way.
+        let m = absf(g.track.along_line(if g.mode == M_GRID { 0 } else { c.at }))
+        let near = 1.0 - smooth(120.0, 520.0, m)
+        o[12] = (0.05 + 0.20 * near) * (0.45 + 0.55 * quiet) * (if g.mode == M_DONE { 1.3f32 } else { 1.0f32 })
+        o[36] = if g.race.t > -7.0 && g.race.t < 5.0 || g.mode == M_DONE { 1.0 } else { near * 0.5 }
+        let under: f32 = 0.0
+        let loose: f32 = 0.0
+        for k in 0..4 {
+            if c.under[k] == G_KERB { under = 1.0 }
+            if c.under[k] < G_TARMAC { loose += 0.25 }
+        }
+        o[37] = if aboard { under * sat(speed / 20.0) } else { 0.0 }
+        o[38] = if aboard { loose * sat(speed / 25.0) } else { 0.0 }
+        // Walls and stands throw the noise back.
+        let w = fmin(g.track.wall[0][c.at], g.track.wall[1][c.at])
+        o[39] = if g.track.id == B_BASTION || g.track.id == O_OBSIDIAN { 0.24 } else { 0.08 + 0.16 * sat(1.4 - w / 14.0) }
+        // The three loudest rivals.
+        let taken: [u64; 3] = [0; 3]
+        for k in 0..3 {
+            let best: f32 = 130.0
+            let who: u64 = 0
+            for i in 1..g.race.cars.len() {
+                let d = g.race.cars[i].car.p.sub(eye).length()
+                if d < best && taken[0] != i && taken[1] != i {
+                    best = d
+                    who = i
+                }
+            }
+            if who > 0 {
+                taken[k] = who
+                let e = g.race.cars[who].car
+                let d = e.p.sub(eye).norm()
+                let q = 16 + k * 5
+                o[q] = e.rpm
+                o[q + 1] = 0.50 / (1.0 + best * 0.065) * smooth(130.0, 95.0, best)
+                o[q + 2] = d.dot(side)
+                o[q + 3] = who.to_f32()
+                o[q + 4] = clampf(1.0 - e.v.sub(ear).dot(d) / 343.0, 0.72, 1.36)
+                o[32 + k] = if e.shift > 0.0 { 0.0 } else { e.gas }
+            }
+        }
+    } else { o[39] = 0.10 }
+    // Music gives way to the engines once the lights are out.
+    let base: f32 = match g.mode { 0 => 0.60, 1 => 0.50, 2 => 0.42, 3 => 0.20, _ => 0.36 }
+    o[40] = g.song().to_f32()
+    o[41] = base * (if g.paused { 0.6f32 } else { 1.0f32 })
+    o[42] = if g.paused { 500.0 } else { 20000.0 }
+    o[47] = n.to_f32()
+    for k in 0..n {
+        let q = 48 + k * 4
+        let u = g.cues[k]
+        o[q] = u.clip.to_f32()
+        o[q + 1] = u.gain
+        o[q + 2] = u.pan
+        o[q + 3] = u.rate
+    }
+    g.cues.clear()
+}
+
+/// Sounds that belong to moments: gears, crackle on the overrun, cars going by.
+pub fn Game.noises(mut g: Game, dt: f32) {
+    let c = g.race.cars[0].car
+    g.hit_t = fmax(g.hit_t - dt, 0.0)
+    g.pop_t = fmax(g.pop_t - dt, 0.0)
+    if c.gear != g.was_gear {
+        if g.was_gear < 9 && g.race.t > 0.0 { g.cue(CL_SHIFT_0, 3, 0.26, 0.0) }
+        if c.gear < g.was_gear && g.race.t > 0.0 && g.rng.chance(0.6) { g.cue(CL_POP_0, 4, 0.16, 0.0) }
+        g.was_gear = c.gear
+    }
+    if c.gas < 0.15 && c.rpm > 0.72 && g.pop_t <= 0.0 && g.race.t > 0.0 {
+        g.cue(CL_POP_0, 4, g.rng.range(0.05, 0.15), 0.0)
+        g.pop_t = g.rng.range(0.07, 0.30)
+    }
+    if g.race.cars[0].car.flap > 0.5 != g.was_wing {
+        g.was_wing = !g.was_wing
+        g.cue(CL_WHOOSH_0, 3, if g.was_wing { 0.35 } else { 0.18 }, 0.0)
+    }
+    // Air displaced by a car going past.
+    let side = c.left()
+    for i in 1..g.race.cars.len() {
+        let d = g.race.cars[i].car.p.sub(c.p)
+        let s = d.dot(c.fwd())
+        if g.pass[i] * s < 0.0 && absf(s) < 6.0 && d.len2() < 90.0 {
+            let rush = absf(g.race.cars[i].car.v.sub(c.v).length())
+            if rush > 5.0 { g.cue(CL_WHOOSH_0, 3, sat(rush / 40.0) * 0.8, -signf(d.dot(side)) * 0.7) }
+        }
+        g.pass[i] = s
+    }
+}

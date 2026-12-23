@@ -8,7 +8,7 @@ pub const INK: V3 = V3 { x: 0.025, y: 0.027, z: 0.034 }
 pub const ICE: V3 = V3 { x: 0.30, y: 0.76, z: 1.0 }
 
 fn quad12(mut h: Vec<f32>, x: f32, y: f32, w: f32, hh: f32, c: V3, a: f32, k: f32, p: f32, q: f32, r: f32) {
-    if h.len() > 14000 { return }
+    if h.len() > 36000 { return }
     for e in [x, y, w, hh, c.x, c.y, c.z, a, k, p, q, r] { h.push(e) }
 }
 pub fn panel(mut h: Vec<f32>, x: f32, y: f32, w: f32, hh: f32, c: V3, a: f32, radius: f32, shear: f32) { quad12(mut h, x, y, w, hh, c, a, 0.0, radius, shear, 0.0) }
@@ -86,18 +86,28 @@ pub fn cash(n: u32) -> str {
     s
 }
 pub fn clock_text(t: f32) -> str {
-    let c = (fmax(t, 0.0) * 100.0).to_u32()
+    let c = (fmax(t, 0.0) * 1000.0).to_u32()
     let s: str = ""
-    num(mut s, c / 6000, 1)
+    num(mut s, c / 60000, 1)
     s.push(":")
-    num(mut s, c / 100 % 60, 2)
+    num(mut s, c / 1000 % 60, 2)
     s.push(".")
-    num(mut s, c % 100, 2)
+    num(mut s, c % 1000, 3)
     s
 }
 pub fn joined(a: str, b: str) -> str {
     let s: str = ""
     s.push(a)
     s.push(b)
+    s
+}
+/// Seconds with a sign, to `places` decimals: +0.342
+pub fn gap_text(t: f32, places: u32) -> str {
+    let s: str = if t < 0.0 { "-" } else { "+" }
+    let k: u32 = if places == 3 { 1000 } else if places == 1 { 10 } else { 100 }
+    let c = (absf(t) * k.to_f32() + 0.5).to_u32()
+    num(mut s, c / k, 1)
+    s.push(".")
+    num(mut s, c % k, places)
     s
 }

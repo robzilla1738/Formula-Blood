@@ -1,0 +1,424 @@
+/// The race: who drives, how rivals think, the start, pit stops, laps, places and points.
+namespace formula
+
+pub const N_GRID: u32 = 20
+pub const N_TEAMS: u32 = 10
+
+pub fn team_name(k: u32) -> str {
+    match k { 0 => "VERMILION", 1 => "HALCYON", 2 => "NOCTURNE", 3 => "KESTREL", 4 => "OSTARA", 5 => "ONYX", 6 => "TEMPEST", 7 => "GLACIER", 8 => "EMBER", _ => "SIROCCO" }
+}
+/// Colours for the interface, a shade brighter than the paint.
+pub fn team_ink(k: u32) -> V3 {
+    match k {
+        0 => v3(0.93, 0.13, 0.08), 1 => v3(0.10, 0.74, 0.66), 2 => v3(0.36, 0.34, 0.82), 3 => v3(0.96, 0.50, 0.12), 4 => v3(0.36, 0.72, 0.22)
+        5 => v3(0.62, 0.62, 0.64), 6 => v3(0.22, 0.52, 0.94), 7 => v3(0.74, 0.88, 0.98), 8 => v3(0.95, 0.30, 0.48), _ => v3(0.90, 0.72, 0.34)
+    }
+}
+pub fn driver_name(k: u32) -> str {
+    match k {
+        0 => "VARGA", 1 => "OKORO", 2 => "LINDEN", 3 => "ASHBY", 4 => "MORANE", 5 => "KIRA", 6 => "HOLLIS", 7 => "DUARTE", 8 => "BRANDT", 9 => "QUILL"
+        10 => "VOSS", 11 => "TAMM", 12 => "REYKAR", 13 => "DELGADO", 14 => "NIEMI", 15 => "FROST", 16 => "IVERSEN", 17 => "PAKU", 18 => "HADDAD", _ => "MWANGI"
+    }
+}
+pub fn driver_code(k: u32) -> str {
+    match k {
+        0 => "VAR", 1 => "OKO", 2 => "LIN", 3 => "ASH", 4 => "MOR", 5 => "KIR", 6 => "HOL", 7 => "DUA", 8 => "BRA", 9 => "QUI"
+        10 => "VOS", 11 => "TAM", 12 => "REY", 13 => "DEL", 14 => "NIE", 15 => "FRO", 16 => "IVE", 17 => "PAK", 18 => "HAD", _ => "MWA"
+    }
+}
+pub fn car_number(k: u32) -> u32 {
+    let n: [u32; 20] = [7, 21, 4, 33, 13, 9, 18, 52, 3, 28, 66, 12, 41, 15, 8, 71, 26, 5, 37, 60]
+    n[k.to_u64()]
+}
+/// How close to the limit each driver lives.
+fn skill(k: u32) -> f32 {
+    let n: [f32; 20] = [1.0, 0.992, 0.996, 0.988, 0.999, 0.990, 0.991, 0.984, 0.985, 0.979, 0.989, 0.980, 0.994, 0.983, 0.981, 0.976, 0.978, 0.974, 0.977, 0.971]
+    n[k.to_u64()]
+}
+pub fn points_for(place: u32) -> u32 { match place { 1 => 25, 2 => 18, 3 => 15, 4 => 12, 5 => 10, 6 => 8, 7 => 6, 8 => 4, 9 => 2, 10 => 1, _ => 0 } }
+
+@derive(Copy)
+pub struct Driver {
+    pub car: Machine, pub who: u32,
+    /// Laps begun and samples round the track, together the order of the race.
+    pub lap: i32, pub was: u64, pub dist: f32, pub place: u32, pub gap: f32,
+    pub lap_t: f32, pub last: f32, pub best: f32, pub done: f32, pub penalty: f32,
+    /// Where the driver wants to be relative to the ideal line, and how hard they push.
+    pub off: f32, pub pace: f32, pub nerve: f32, pub react: f32, pub stuck: f32,
+    /// Pit stop: 0 racing, 1 called in, 2 in the lane, 3 stopped, 4 leaving.
+    pub pit: u32, pub pit_t: f32, pub stops: u32, pub plan: i32, pub next: u32,
+    pub wing: bool, pub draft: f32,
+}
+
+pub fn Driver.new(who: u32) -> Driver {
+    Driver {
+        car: Machine.new(), who, lap: 0, was: 0, dist: 0.0, place: 1, gap: 0.0, lap_t: 0.0, last: 0.0, best: 0.0, done: 0.0, penalty: 0.0,
+        off: 0.0, pace: 1.0, nerve: 0.5, react: 0.2, stuck: 0.0, pit: 0, pit_t: 0.0, stops: 0, plan: 99, next: C_HARD, wing: false, draft: 0.0,
+    }
+}
+
+pub struct Race {
+    pub cars: Vec<Driver>
+    pub laps: i32
+    pub solo: bool
+    /// Seconds since the lights went out; negative while they are lit.
+    pub t: f32
+    pub lights: u32
+    pub hold: f32
+    pub wet: f32
+    pub finished: u32
+    pub level: f32
+    pub rng: Rng
+    pub best: f32
+    pub best_who: u32
+    pub flag: u32
+    pub over: bool
+    pub accum: f32
+}
+pub fn Race.none() -> Race { Race { cars: [], laps: 3, solo: false, t: -9.0, lights: 0, hold: 1.0, wet: 0.0, finished: 0, level: 0.95, rng: Rng { s: 77 }, best: 0.0, best_who: 0, flag: 0, over: false, accum: 0.0 } }
+
+/// Metres before the line, and metres left of the middle, for place `k` on the grid.
+pub fn slot(t: Track, k: u32) -> (f32, f32) { (-(8.0 + 8.0 * k.to_f32()) - 2.95, t.half[0] * 0.42 * (if k % 2 == 0 { 1.0f32 } else { -1.0f32 })) }
+
+/// Lines everyone up. `me` drives car zero of the list; `order` gives the grid, front first.
+pub fn Race.line_up(mut r: Race, t: Track, me: u32, order: Vec<u32>, laps: i32, wet: f32, level: f32, solo: bool, seed: u32) {
+    r.cars.clear()
+    r.laps = laps
+    r.solo = solo
+    r.t = -99.0
+    r.lights = 0
+    r.wet = wet
+    r.finished = 0
+    r.level = level
+    r.best = 0.0
+    r.flag = 0
+    r.over = false
+    r.accum = 0.0
+    r.rng = Rng { s: seed | 1 }
+    r.hold = r.rng.range(0.5, 1.9)
+    let n = t.p.len()
+    for pass in 0..2 {
+        for k in 0..order.len() {
+            let who = order[k]
+            if (who == me) == (pass == 0) && !(solo && who != me) {
+                let d = Driver.new(who)
+                let (m, lat) = slot(t, if solo { 0 } else { k.to_u32() })
+                let i = ((t.len + m) / t.ds).to_u64() % n
+                d.car.at = i
+                d.car.p = t.beside(i, lat).mad(t.d[i], t.len + m - i.to_f32() * t.ds)
+                d.car.yaw = t.heading(i)
+                d.was = i
+                d.place = k.to_u32() + 1
+                let soaked = wet > 0.35
+                d.car.compound = if soaked { if wet > 0.8 { C_WET } else { C_INTER } } else if solo { C_SOFT } else if r.rng.chance(0.5) { C_SOFT } else { C_MEDIUM }
+                d.next = if soaked { d.car.compound } else if d.car.compound == C_SOFT { C_HARD } else { C_SOFT }
+                d.plan = if d.car.compound == C_SOFT && laps >= 4 { 2 + (r.rng.f() * 1.9).to_i32() } else { 99 }
+                d.pace = skill(who)
+                d.nerve = r.rng.f()
+                d.react = r.rng.range(0.14, 0.34)
+                d.off = lat
+                r.cars.push(d)
+            }
+        }
+    }
+    r.order(t)
+}
+
+/// Metres gained by going round from sample `a` to sample `b`, in -len/2..len/2.
+fn Track.ahead(t: Track, a: u64, b: u64) -> f32 {
+    let d = (b.to_f32() - a.to_f32()) * t.ds
+    if d > t.len * 0.5 { d - t.len } else if d < -t.len * 0.5 { d + t.len } else { d }
+}
+
+fn Race.order(mut r: Race, t: Track) {
+    let n = r.cars.len()
+    for i in 0..n {
+        let c = r.cars[i]
+        let p: u32 = 1
+        let near: f32 = 1.0e9
+        for j in 0..n {
+            if j != i {
+                let o = r.cars[j]
+                let front = if o.done > 0.0 && c.done > 0.0 { o.done < c.done } else if o.done > 0.0 { true } else if c.done > 0.0 { false } else { o.dist > c.dist || o.dist == c.dist && j < i }
+                if front {
+                    p += 1
+                    if o.done <= 0.0 { near = fmin(near, o.dist - c.dist) }
+                }
+            }
+        }
+        r.cars[i].place = p
+        r.cars[i].gap = if near < 1.0e8 { near / fmax(c.car.speed(), 12.0) } else { 0.0 }
+    }
+}
+
+/// Lateral place on the way through the pits, `m` metres from the start line, box centred on `box_`.
+fn pit_path(t: Track, i: u64, m: f32, box_: f32, stop: bool) -> f32 {
+    let sg: f32 = if t.pit == 0 { 1.0 } else { -1.0 }
+    let h = t.half[i]
+    let lane = h + PIT_LANE
+    let on = smooth(-262.0, -PIT_IN - 2.0, m) * (1.0 - smooth(PIT_OUT - 2.0, 262.0, m))
+    let base = mix(clampf(t.line[i] * sg, -h + 1.2, h - 1.3), lane, on)
+    let k = if stop { smooth(box_ - 17.0, box_ - 5.0, m) * (1.0 - smooth(box_ + 4.0, box_ + 16.0, m)) } else { 0.0 }
+    sg * mix(base, h + PIT_BOX, k)
+}
+/// Metres from the line at which a team's box is centred.
+pub fn box_at(t: Track, team: u32) -> f32 { -169.0 + 33.6 * ((if t.pit == 0 { team } else { 9 - team }).to_f32() + 0.5) }
+
+fn Driver.lane(mut d: Driver, t: Track, dt: f32, seed: f32) -> Pedals {
+    let c = d.car
+    let m = t.along_line(c.at)
+    let box_ = box_at(t, d.who / 2)
+    let v = fmax(c.speed(), 0.0)
+    let n = t.p.len()
+    let look = 6.0 + v * 0.24
+    let i = (c.at + (look / t.ds).to_u64()) % n
+    let aim = t.beside(i, pit_path(t, i, m + look, box_, d.pit < 4))
+    let r = aim.sub(c.p)
+    let f = c.fwd()
+    let l = c.left()
+    let eta = atan2f(r.x * l.x + r.z * l.z, r.x * f.x + r.z * f.z)
+    let bend = 2.0 * sinf(eta) / fmax(r.length(), 1.0)
+    let want: f32 = 100.0
+    let to_in = -PIT_IN + 4.0 - m
+    if to_in > 0.0 { want = (22.0 * 22.0 + 2.0 * 24.0 * to_in).sqrt() } else if m < PIT_OUT - 6.0 { want = 22.2 } else { want = 80.0 }
+    want = fmin(want, t.v[c.at] * 0.92)
+    if d.pit < 4 && m > -PIT_IN && m < box_ + 4.0 { want = fmin(want, (fmax(box_ - m, 0.0) * 2.0 * 7.0).sqrt()) }
+    if d.pit == 1 && m > -PIT_IN - 90.0 { d.pit = 2 }
+    if d.pit == 2 && v < 0.6 && absf(box_ - m) < 3.0 {
+        d.pit = 3
+        d.pit_t = 2.1 + seed * 0.8 + c.damage * 7.0
+    }
+    if d.pit == 3 {
+        d.pit_t -= dt
+        d.car.v = d.car.v.scale(0.8)
+        if d.pit_t <= 0.0 {
+            d.pit = 4
+            d.stops += 1
+            d.car.compound = d.next
+            d.car.wear = 0.0
+            d.car.heat = 0.78
+            d.car.damage = 0.0
+        }
+        return Pedals { brake: 0.4 }
+    }
+    if d.pit == 4 && m > 236.0 && m < 900.0 {
+        d.pit = 0
+        d.off = 0.0
+    }
+    let e = want - v
+    Pedals { steer: clampf(std.f32.atan(3.6 * bend), -0.44, 0.44), gas: if e > 0.0 { sat(e * 0.35) } else { 0.0 }, brake: if e < -0.3 { sat(-e * 0.16) } else { 0.0 }, boost: false, wing: false }
+}
+
+/// A rival's hands and feet for this frame.
+fn Race.think(mut r: Race, t: Track, i: u64, dt: f32) -> Pedals {
+    let d = r.cars[i]
+    let c = d.car
+    let n = r.cars.len()
+    if d.pit > 0 && !(d.pit == 1 && t.along_line(c.at) < -330.0) && !(d.pit == 1 && t.along_line(c.at) > 0.0) {
+        let p = d.lane(t, dt, d.nerve)
+        r.cars[i] = d
+        return p
+    }
+    let half = t.half[c.at]
+    let v = fmax(c.speed(), 0.0)
+    let cap: f32 = 999.0
+    let goal: f32 = 0.0
+    let busy = false
+    let line = t.line[(c.at + (v * 0.25 / t.ds).to_u64()) % t.p.len()]
+    for j in 0..n {
+        if j == i { continue }
+        let o = r.cars[j]
+        if o.pit > 1 { continue }
+        let s = t.ahead(c.at, o.car.at)
+        if s > -7.0 && s < 16.0 + v * 0.62 + sq(fmax(v - o.car.speed() - 12.0, 0.0)) * 0.030 {
+            let side = o.car.lat - c.lat
+            let ov = o.car.speed()
+            if s > 5.2 {
+                // Someone in front: go round if there is a real advantage, otherwise tuck in.
+                let close = v - ov
+                let reach = s - 5.6
+                if absf(side) < 2.15 {
+                    let room_l = half - o.car.lat
+                    let room_r = half + o.car.lat
+                    let go: f32 = if room_l > room_r { o.car.lat + 2.5 } else { o.car.lat - 2.5 }
+                    if absf(go) < half - 0.9 && (close > 0.8 || reach < 14.0) && s < 8.0 + v * 0.42 {
+                        goal = go - line
+                        busy = true
+                    }
+                    // The closing speed that can still be scrubbed off in the gap, less a margin.
+                    cap = fmin(cap, fmax(ov, 0.0) + (2.0 * 13.0 * fmax(reach - 1.5 - v * 0.03, 0.0)).sqrt() * 0.72 - (if reach < 1.5 { 1.5f32 } else { 0.0f32 }))
+                } else if absf(side) < 3.4 && s < 26.0 {
+                    goal = c.lat - line
+                    busy = true
+                }
+            } else if absf(side) < 2.9 {
+                // Alongside: leave a car's width.
+                goal = o.car.lat - signf(side) * 2.7 - line
+                busy = true
+            }
+        }
+    }
+    if !busy { goal = 0.0 }
+    // Everyone holds their lane off the grid.
+    if r.t < 2.4 && !r.solo { goal = c.lat - line }
+    let lim = half - 1.05
+    goal = clampf(goal, -lim - line, lim - line)
+    d.off = toward(d.off, goal, dt * (if busy { 3.6f32 } else { 1.5f32 }))
+    let p = c.pilot(t, d.off, d.pace * r.level * (1.0 - 0.045 * sat(absf(d.off) / 4.0)), r.wet)
+    if c.speed() > cap {
+        p.gas = 0.0
+        p.brake = fmax(p.brake, sat((c.speed() - cap - 0.6) * 0.30))
+    }
+    if r.t < d.react { p = Pedals { brake: 0.3 } }
+    p.boost = c.cell > 0.35 && absf(t.k[c.at]) < 0.003 && (d.gap < 1.2 || c.cell > 0.92)
+    // Facing a wall or stopped: back out.
+    let lost = c.fwd().dot(t.d[c.at]) < 0.1 || absf(c.lat) > half + 4.0 && v < 12.0
+    if (v < 1.6 || lost) && r.t > 5.0 && d.done <= 0.0 { d.stuck += dt } else if v > 6.0 { d.stuck = 0.0 }
+    if d.stuck > 3.2 {
+        d.car.place_on(t, d.car.at, 0.0)
+        d.stuck = 0.0
+    }
+    r.cars[i] = d
+    p
+}
+
+/// Sets a car down on the road, pointing the right way.
+pub fn Machine.place_on(mut c: Machine, t: Track, i: u64, v: f32) {
+    c.at = i % t.p.len()
+    c.p = t.at(c.at)
+    c.yaw = t.heading(c.at)
+    c.v = t.d[c.at].scale(v)
+    c.w = 0.0
+    c.steer = 0.0
+    c.gear = 0
+    while c.gear < 7 && v > GEARS[c.gear.to_u64()] * 0.9 { c.gear += 1 }
+}
+
+/// Moves the whole field on by one frame. `mine` is what the player asks for; `auto` lets the computer drive for them.
+pub fn Race.step(mut r: Race, t: Track, mine: Pedals, auto: bool, dt: f32) {
+    let n = r.cars.len()
+    r.t += dt
+    let want: [Pedals; 20] = [Pedals {}; 20]
+    for i in 0..n {
+        let d = r.cars[i]
+        if i == 0 && !auto && d.pit < 2 && d.done <= 0.0 {
+            want[0] = mine
+            if d.pit == 1 && t.along_line(d.car.at) > -262.0 && t.along_line(d.car.at) < -PIT_IN { r.cars[0].pit = 2 }
+        } else {
+            want[i] = r.think(t, i, dt)
+        }
+    }
+    // Air: a tow behind, dirty in the corners; wings open within a second of the car in front.
+    for i in 0..n {
+        let c = r.cars[i].car
+        let tow: f32 = 0.0
+        for j in 0..n {
+            if j != i {
+                let o = r.cars[j].car
+                let s = t.ahead(c.at, o.at)
+                if s > 3.0 && s < 75.0 {
+                    let side = absf(o.lat - c.lat)
+                    tow = fmax(tow, (1.0 - s / 75.0) * sat(1.6 - side * 0.5) * sat(o.speed() / 30.0))
+                }
+            }
+        }
+        r.cars[i].draft = tow
+        r.cars[i].car.drag = 1.0 - 0.33 * tow
+        r.cars[i].car.down = 1.0 - 0.20 * tow * tow
+        let zone = false
+        for z in t.drs { if between(c.at, z.0, z.1) { zone = true } }
+        let may = zone && r.wet < 0.3 && (r.solo || r.cars[i].lap > 1 && r.cars[i].gap < 1.0 && r.cars[i].place > 1) && r.cars[i].pit == 0 && r.t > 0.0
+        r.cars[i].wing = may
+        if i > 0 || auto { want[i].wing = may && want[i].gas > 0.8 }
+        if !may { want[i].wing = false }
+    }
+    r.accum += dt
+    let h: f32 = 1.0 / 240.0
+    let k: u32 = 0
+    while r.accum >= h && k < 26 {
+        r.accum -= h
+        k += 1
+        for i in 0..n {
+            if r.t < 0.0 {
+                // Held on the brakes; the engine still answers.
+                let c = r.cars[i].car
+                c.gas = toward(c.gas, want[i].gas, h * 8.0)
+                c.rpm = damp(c.rpm, 0.30 + c.gas * 0.52, 9.0, h)
+                c.heat = 0.80
+                let g = t.ground(c.at, c.p)
+                c.p.y = g.y
+                c.lat = g.lat
+                r.cars[i].car = c
+            } else if r.cars[i].pit > 1 {
+                let c = r.cars[i].car
+                c.in_lane(t, want[i], h, r.wet)
+                r.cars[i].car = c
+            } else {
+                let c = r.cars[i].car
+                c.step(t, want[i], h, r.wet, true)
+                r.cars[i].car = c
+            }
+        }
+        if n > 1 && k % 2 == 0 {
+            for i in 0..n {
+                for j in i + 1..n {
+                    let a = r.cars[i].car
+                    let b = r.cars[j].car
+                    if absf(a.p.x - b.p.x) < 6.0 && absf(a.p.z - b.p.z) < 6.0 && r.cars[i].pit < 2 && r.cars[j].pit < 2 {
+                        let _ = touch(mut a, mut b)
+                        r.cars[i].car = a
+                        r.cars[j].car = b
+                    }
+                }
+            }
+        }
+    }
+    r.laps_on(t, dt)
+}
+
+/// Pit lane driving: the same car, but the wall on the lane side does not apply.
+fn Machine.in_lane(mut c: Machine, t: Track, want: Pedals, h: f32, wet: f32) {
+    c.lane = true
+    c.step(t, want, h, wet, true)
+    c.lane = false
+}
+
+fn Race.laps_on(mut r: Race, t: Track, dt: f32) {
+    let n = t.p.len()
+    let nf = n.to_f32()
+    let slow = false
+    for i in 0..r.cars.len() {
+        let d = r.cars[i]
+        if r.t > 0.0 { d.lap_t += dt }
+        let a = d.car.at
+        if d.was > n * 3 / 4 && a < n / 4 {
+            d.lap += 1
+            // Time since crossing, so laps are good to the thousandth.
+            let over = (a.to_f32() * t.ds + d.car.p.sub(t.p[a]).dot(t.d[a])) / fmax(d.car.speed(), 5.0)
+            if d.lap > 1 && d.lap_t > t.lap * 0.8 {
+                d.last = d.lap_t - over
+                if d.best == 0.0 || d.last < d.best { d.best = d.last }
+                if r.best == 0.0 || d.last < r.best {
+                    r.best = d.last
+                    r.best_who = i.to_u32()
+                }
+            }
+            d.lap_t = over
+            if !r.solo && d.done <= 0.0 && (d.lap > r.laps || r.finished > 0) {
+                r.finished += 1
+                d.done = r.t - over + d.penalty
+            }
+            if d.lap >= d.plan && d.stops == 0 && i > 0 && d.done <= 0.0 && d.lap < r.laps { d.pit = 1 }
+        } else if d.was < n / 4 && a > n * 3 / 4 {
+            d.lap -= 1
+        }
+        d.was = a
+        // Damaged enough to matter: come in.
+        if i > 0 && d.car.damage > 0.5 && d.pit == 0 && d.done <= 0.0 && d.lap < r.laps { d.pit = 1 }
+        d.dist = d.lap.to_f32() * t.len + a.to_f32() * t.ds + d.car.p.sub(t.p[a]).dot(t.d[a])
+        if r.t > 6.0 && d.pit == 0 && d.car.speed() < 9.0 && d.done <= 0.0 { slow = true }
+        r.cars[i] = d
+    }
+    r.order(t)
+    r.flag = if r.finished > 0 { 3 } else if slow { 1 } else { 0 }
+}
