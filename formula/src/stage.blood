@@ -450,22 +450,37 @@ fn World.settle(mut w: World, t: Track, ven: Venue) {
     let size = w.gn.to_f32() * w.gc
     let step: f32 = match t.id { 3 => 7.4, 1 => 9.0, 4 => 8.6, 0 => 9.0, _ => 17.0 }
     let m = (size / step).to_u32()
-    let budget: u64 = 12500
+    // Three rings, near to far. Each has its own allowance, spread evenly, so no quarter of the map goes bare.
+    let edge: [f32; 4] = [5.0, 75.0, 185.0, 380.0]
+    let allow: [f32; 3] = [6200.0, 4600.0, 3400.0]
+    let cells: [f32; 3] = [0.0; 3]
+    for j in 0..m / 2 {
+        for i in 0..m / 2 {
+            let gap = w.gap_at(w.gx + (i * 2).to_f32() * step, w.gz + (j * 2).to_f32() * step)
+            for b in 0..3 { if gap > edge[b] && gap < edge[b + 1] { cells[b] += 4.0 } }
+        }
+    }
+    let dense: f32 = match t.id { 3 => 0.72, 1 => 0.34, 4 => 0.50, 0 => 0.42, _ => 0.28 }
+    for ring in 0..3 {
+    let thin = fmin(allow[ring] / fmax(cells[ring] * dense, 1.0), 1.0)
     for j in 0..m {
         for i in 0..m {
             let x = w.gx + (i.to_f32() + w.rng.f()) * step
             let z = w.gz + (j.to_f32() + w.rng.f()) * step
             let gap = w.gap_at(x, z)
-            if gap > 5.0 && gap < 380.0 && w.props.len() < budget {
+            if gap > edge[ring] && gap < edge[ring + 1] && w.rng.f() < thin {
                 let clump = fbm(fract(x * 0.0021 + 7.0), fract(z * 0.0021 + 7.0), 5, 3, 300 + t.id)
                 let roll = w.rng.f()
                 let y = w.ground_at(x, z)
                 if t.id == O_OLDWOOD {
-                    let keep = smooth(380.0, 150.0, gap) * smooth(3.0, 12.0, gap) * (0.50 + 0.75 * smooth(0.36, 0.52, clump))
-                    if roll < keep && w.free(x, z, 2.6) { w.set_tree(if w.rng.chance(0.88) { P_PINE } else { P_BIRCH }, x, z, w.rng.range(0.75, 1.55)) }
+                    let keep = smooth(400.0, 300.0, gap) * smooth(3.0, 12.0, gap) * (0.50 + 0.75 * smooth(0.36, 0.52, clump))
+                    if roll < keep && w.free(x, z, 2.6) { w.set_tree(if w.rng.chance(0.88) { P_PINE } else { P_BIRCH }, x, z, w.rng.range(0.75, 1.55) * (1.0 + 0.30 * (1.0 - thin))) }
                     else if roll > 0.985 && w.free(x, z, 2.0) { w.set_rock(x, z, w.rng.range(0.6, 2.6)) }
                 } else if t.id == L_LIONHEART {
-                    let keep = smooth(0.42, 0.57, clump) * smooth(5.0, 20.0, gap) * 0.86 + 0.035
+                    // Woods, hedgerows between the fields, and a few trees left standing alone.
+                    let field = absf(fbm(fract(x * 0.0009 + 3.0), fract(z * 0.0009 + 5.0), 6, 2, 911) - 0.5)
+                    let hedge = field < 0.014 && gap > 16.0
+                    let keep = fmax(smooth(0.42, 0.57, clump) * smooth(5.0, 20.0, gap) * 0.86 + 0.045, if hedge { 0.80 } else { 0.0 })
                     if roll < keep && w.free(x, z, 4.0) {
                         let q = w.rng.f()
                         w.set_tree(if q < 0.56 { P_MAPLE } else if q < 0.74 { P_OAK } else if q < 0.88 { P_BIRCH } else { P_POPLAR }, x, z, w.rng.range(0.80, 1.45))
@@ -488,6 +503,7 @@ fn World.settle(mut w: World, t: Track, ven: Venue) {
                 }
             }
         }
+    }
     }
     w.verges(t, ven)
     if t.id == B_BASTION || t.id == O_OBSIDIAN { w.harbour(t) }

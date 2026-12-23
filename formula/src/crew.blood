@@ -1,0 +1,414 @@
+/// What the people do: standing about, changing tyres, holding umbrellas, celebrating.
+namespace formula
+
+/// Turns a point in the world into the figure's own space.
+fn Body.here(b: Body, w: V3) -> V3 {
+    let r = w.sub(b.p)
+    let s = sinf(b.yaw)
+    let c = cosf(b.yaw)
+    v3(r.x * c - r.z * s, r.y, r.x * s + r.z * c).scale(1.0 / b.size)
+}
+fn flat_yaw(d: V3) -> f32 { atan2f(d.x, d.z) }
+/// A figure at a place in a car's (or a box's) frame, facing a direction in that frame.
+fn beside_car(m: M4, x: f32, z: f32, fx: f32, fz: f32, y: f32) -> Body {
+    Body { p: m.point(v3(x, y, z)), yaw: flat_yaw(m.dir(v3(fx, 0.0, fz))) }
+}
+
+/// Weight on one leg, breath in the chest, a glance now and then.
+fn idle(was: Body, t: f32, seed: f32) -> Body {
+    let b = was
+    let s = sinf(t * 0.42 + seed * 9.0)
+    let br = sinf(t * 1.5 + seed * 5.0)
+    b.hip = v3(s * 0.035, 0.945 + 0.003 * br, 0.0)
+    b.side = -s * 0.05
+    b.lean = 0.015 + 0.012 * br
+    b.turn = sinf(t * 0.23 + seed * 17.0) * 0.5 * smooth(-0.2, 0.6, sinf(t * 0.31 + seed * 3.0))
+    b.nod = 0.06 + 0.05 * sinf(t * 0.5 + seed)
+    b.fl = v3(0.135, 0.085, 0.03)
+    b.fr = v3(-0.125, 0.085, -0.03)
+    b.hl = v3(0.255 + s * 0.02, 0.905, 0.06 + 0.02 * br)
+    b.hr = v3(-0.255 + s * 0.02, 0.905, 0.05 - 0.02 * br)
+    b
+}
+fn crossed(was: Body, t: f32, seed: f32) -> Body {
+    let b = idle(was, t, seed)
+    b.hl = v3(-0.015, 1.185, 0.205)
+    b.hr = v3(0.020, 1.235, 0.175)
+    b.elbow = 0.62
+    b.palm = 2.7
+    b.lean = -0.03
+    b
+}
+fn akimbo(was: Body, t: f32, seed: f32) -> Body {
+    let b = idle(was, t, seed)
+    b.hl = v3(0.200, 1.050, 0.045)
+    b.hr = v3(-0.200, 1.050, 0.045)
+    b.elbow = 1.0
+    b
+}
+fn kneel(was: Body, lean: f32) -> Body {
+    let b = was
+    b.hip = v3(0.0, 0.47, -0.04)
+    b.lean = lean
+    b.nod = 0.12
+    b.fl = v3(0.150, 0.085, 0.27)
+    b.fr = v3(-0.110, 0.095, -0.43)
+    b.toe = 0.0
+    b.splay = 0.30
+    b.palm = 2.1
+    b
+}
+fn stoop(was: Body, k: f32) -> Body {
+    let b = was
+    b.hip = v3(0.0, mix(0.945, 0.74, k), mix(0.0, -0.20, k))
+    b.lean = 0.85 * k
+    b.nod = -0.10 * k + 0.1
+    b.fl = v3(0.21, 0.085, 0.12 * k)
+    b.fr = v3(-0.20, 0.085, -0.13 * k)
+    b.splay = 0.35
+    b.elbow = 0.55
+    b.palm = 2.2
+    b
+}
+/// Fists in the air, up on the toes with every beat.
+pub fn cheer(was: Body, t: f32, seed: f32) -> Body {
+    let b = was
+    let w = t * (6.2 + seed * 1.6) + seed * 11.0
+    let j = fmax(sinf(w), 0.0)
+    let p = absf(sinf(w * 0.5 + 0.4))
+    b.hip = v3(0.03 * sinf(w * 0.5), 0.925 + 0.085 * j, 0.0)
+    b.fl = v3(0.15, 0.085 + 0.075 * j, 0.03)
+    b.fr = v3(-0.15, 0.085 + 0.075 * j, -0.04)
+    b.toe = 0.5 * j
+    b.lean = -0.07
+    b.nod = -0.20
+    let one = seed > 0.55
+    b.hl = v3(0.30 + 0.05 * sinf(w), 1.72 + 0.17 * p, 0.12)
+    b.hr = if one { v3(-0.22, 1.12, 0.24) } else { v3(-0.30 - 0.05 * sinf(w), 1.70 + 0.17 * (1.0 - p), 0.12) }
+    b.elbow = 0.85
+    b.turn = 0.25 * sinf(t * 0.9 + seed * 20.0)
+    b
+}
+fn clapping(was: Body, t: f32, seed: f32) -> Body {
+    let b = idle(was, t, seed)
+    let c = 0.045 + 0.075 * absf(sinf(t * 8.0 + seed * 9.0))
+    b.hl = v3(c, 1.30, 0.34)
+    b.hr = v3(-c, 1.30, 0.34)
+    b.elbow = 0.5
+    b
+}
+/// A stride: `d` is distance walked, so feet never slide.
+pub fn stride(was: Body, d: f32, run: f32) -> Body {
+    let b = was
+    let len = mix(0.72, 1.25, run)
+    let a = d / len * PI
+    for q in 0..2 {
+        let ph = a + (if q == 0 { 0.0f32 } else { PI })
+        let c = cosf(ph)
+        let up = fmax(sinf(ph), 0.0)
+        // On the ground the foot travels back exactly as fast as the body goes forward.
+        let u = fract(ph / TAU)
+        let z = if u < 0.5 { mix(-0.5, 0.5, smooth(0.0, 0.5, u)) * len } else { mix(0.5, -0.5, (u - 0.5) * 2.0) * len }
+        let x: f32 = if q == 0 { 0.10 } else { -0.10 }
+        let foot = v3(x, 0.085 + up * mix(0.10, 0.26, run), z * 0.92)
+        let hand = v3(x * 2.45, mix(0.93, 1.10, run), 0.10 - z * mix(0.42, 0.40, run) + 0.10 * run)
+        if q == 0 {
+            b.fl = foot
+            b.hl = hand
+        } else {
+            b.fr = foot
+            b.hr = hand
+        }
+        let _ = c
+    }
+    b.hip = v3(0.0, mix(0.930, 0.900, run) + 0.022 * absf(sinf(a)), 0.0)
+    b.lean = mix(0.05, 0.20, run)
+    b.twist = 0.12 * cosf(a)
+    b.turn = -b.twist
+    b.toe = 0.25
+    b.elbow = 0.15
+    b
+}
+
+fn Game.person(mut g: Game, b: Body) { if g.r.people.len() < 200 { g.r.people.push(b) } }
+fn Game.held(mut g: Game, b: Body, hand: u64, kind: u32, fix: M4) { g.r.gear.push(Gear { kind, m: grip(b, b.pose(), hand).mul(fix) }) }
+
+/// How far through a tyre change we are; everything the crew and the car do hangs on this.
+pub struct Stop { pub k: f32, pub lift: f32, pub off: u32, pub fresh: bool }
+
+pub fn stop_at(k: f32, damage: f32) -> Stop {
+    let s = Stop { k, lift: smooth(0.01, 0.10, k) * (1.0 - smooth(0.79, 0.87, k)) * 0.085, off: 0, fresh: k > 0.52 }
+    for q in 0u32..4 {
+        let e = k + lag(q)
+        if e > 0.21 && e < 0.52 { s.off = s.off | (1u32 << q) }
+    }
+    let _ = damage
+    s
+}
+/// No two corners are quite as quick as each other.
+fn lag(q: u32) -> f32 { [0.0f32, -0.022, 0.014, -0.036][q.to_u64()] }
+
+/// Sixteen people around one car. `k` runs 0 to 1 over the stop; below zero they wait, above one it has gone.
+pub fn Game.pit_crew(mut g: Game, m: M4, team: u32, k: f32, away: f32, old: u32, new: u32, worn: f32, lane: f32) {
+    let t = g.t
+    for q in 0u32..4 {
+        let sx: f32 = if q % 2 == 0 { 1.0 } else { -1.0 }
+        let sz: f32 = if q < 2 { AXLE } else { -AXLE }
+        let wx = if q < 2 { WHEEL_FX } else { WHEEL_RX }
+        let e = k + lag(q)
+        let hub = v3(sx * (wx + 0.17), WHEEL_R, sz)
+        let gone = smooth(1.0, 1.12, away)
+        // The gun: on, off while the wheel changes, on again, then a fist in the air.
+        let on = smooth(0.02, 0.07, e) * (1.0 - smooth(0.20, 0.25, e)) + smooth(0.50, 0.55, e) * (1.0 - smooth(0.73, 0.78, e))
+        let b = beside_car(m, sx * (1.72 + 0.10 * (1.0 - on)), sz + 0.02, -sx, 0.0, 0.0)
+        b.team = team
+        b.number = 20 + q
+        b = kneel(b, 0.34 + 0.05 * on)
+        let shake = on * 0.004 * sinf(t * 190.0 + q.to_f32())
+        let tip = b.here(m.point(hub.add(v3(sx * mix(0.36, 0.12, on), shake, shake))))
+        let done = smooth(0.78, 0.84, e) * (1.0 - smooth(1.6, 2.4, away))
+        let gunhand = v3(tip.x - 0.02, tip.y, fmin(tip.z - 0.24, 0.40))
+        b.hr = gunhand.lerp(v3(-0.30, 1.42, 0.10), done)
+        b.hl = v3(tip.x + 0.045, tip.y - 0.03, fmin(tip.z - 0.12, 0.50)).lerp(v3(0.16, 0.62, 0.32), done)
+        b.elbow = mix(0.45, 0.9, done)
+        g.person(b)
+        if away < 0.4 {
+            // Along the arm, with the socket at the hub.
+            let at = m.point(hub.add(v3(sx * mix(0.55, 0.30, on), shake, 0.0))).lerp(b.frame().point(v3(-0.30, 1.45, 0.10)), done)
+            let y = m.dir(v3(-sx, 0.0, 0.0)).lerp(v3(0.0, 1.0, 0.0), done).norm()
+            let z = v3(0.0, 1.0, 0.0).sub(y.scale(y.y)).norm()
+            let z2 = if done > 0.95 { m.dir(v3(0.0, 0.0, 1.0)) } else { z }
+            g.r.gear.push(Gear { kind: W_GUN, m: M4.basis(y.cross(z2).norm(), y, z2, at) })
+        }
+        // Off and on. The old wheel leaves toward the tail, the new one comes from the nose side.
+        let out = smooth(0.20, 0.33, e)
+        let back = smooth(0.30, 0.50, e)
+        let old_at = v3(sx * (wx + out * 0.62 + back * 0.12), WHEEL_R + 0.07 * out * (1.0 - back), sz - back * 0.78)
+        let inn = smooth(0.38, 0.52, e)
+        let side = smooth(0.26, 0.40, e)
+        let new_at = v3(sx * (wx + 0.74 * (1.0 - inn)), WHEEL_R + 0.05 * smooth(0.0, 0.1, k) * (1.0 - smooth(0.80, 0.88, k)), sz + 0.80 * (1.0 - side))
+        for r in 0u32..2 {
+            let w = if r == 0 { old_at } else { new_at }
+            let zz: f32 = if r == 0 { -0.80 } else { 0.80 }
+            // The first waits empty-handed, the second already holds the new wheel.
+            let busy = if r == 0 { smooth(0.10, 0.18, e) } else { 1.0 - smooth(0.54, 0.62, e) }
+            let stand_x = sx * (wx + (if r == 0 { mix(0.72, 1.18, back) } else { mix(1.22, 0.86, inn) }))
+            let p = beside_car(m, stand_x, w.z + zz * (if r == 0 { mix(0.86, 0.72, back) } else { mix(0.72, 0.86, inn) }), -sx * 0.45, -zz * 0.9, 0.0)
+            p.team = team
+            p.number = 24 + q * 2 + r
+            let low = fmax(busy, 0.35 * (1.0 - smooth(0.9, 1.0, k)))
+            p = stoop(p, low)
+            let c = p.here(m.point(w))
+            let u = p.here(m.point(w.add(v3(0.0, 0.0, 0.36)))).sub(c).norm()
+            let grab = busy
+            // Hands on the tread, fore and aft, never through the body.
+            let near = c.sub(u.scale(0.335 * signf(u.z)))
+            let far = c.add(v3(0.0, 0.33, 0.0))
+            let rest = idle(p, t, q.to_f32() * 0.3 + r.to_f32() * 0.13)
+            let left_first = near.x > far.x
+            p.hl = rest.hl.lerp(if left_first { near } else { far }, grab)
+            p.hr = rest.hr.lerp(if left_first { far } else { near }, grab)
+            g.person(p)
+        }
+        // The wheels themselves.
+        let face = if sx > 0.0 { m } else { m.mul(M4.yaw(v3(0.0, 0.0, 0.0), PI)) }
+        if e >= 0.21 || k > 1.0 {
+            let at = m.point(old_at)
+            let f = face
+            f.m[12] = at.x
+            f.m[13] = at.y
+            f.m[14] = at.z
+            g.r.spare.push(Spare { m: f, compound: old, team, wear: worn })
+        }
+        if e < 0.52 && k <= 1.0 {
+            let at = m.point(new_at)
+            let f = face
+            f.m[12] = at.x
+            f.m[13] = at.y
+            f.m[14] = at.z
+            g.r.spare.push(Spare { m: f, compound: new, team, wear: 0.0 })
+        }
+        let _ = gone
+    }
+    // Jacks, front and rear.
+    let up = smooth(0.01, 0.10, k) * (1.0 - smooth(0.79, 0.87, k))
+    for q in 0..2 {
+        let s: f32 = if q == 0 { 1.0 } else { -1.0 }
+        // Clear of the nose before the lights go green.
+        let slide = if q == 0 { smooth(0.86, 1.0, k) * lane * 1.75 } else { 0.0 }
+        let z: f32 = if q == 0 { 2.78 } else { -2.42 }
+        let pull = if q == 0 { smooth(0.84, 0.94, k) * 0.45 } else { smooth(0.86, 0.96, k) * -0.45 }
+        let base = m.point(v3(slide, 0.0, z + pull))
+        let j = m.mul(M4.yaw(v3(0.0, 0.0, 0.0), if q == 0 { 0.0 } else { PI }))
+        // The handle swings down to lift.
+        let a = mix(-0.30, 0.16, up)
+        let tilt = M4.basis(v3(1.0, 0.0, 0.0), v3(0.0, cosf(a), sinf(a)), v3(0.0, -sinf(a), cosf(a)), v3(0.0, 0.0, 0.0))
+        j.m[12] = base.x
+        j.m[13] = base.y
+        j.m[14] = base.z
+        let jj = j.mul(tilt)
+        g.r.gear.push(Gear { kind: W_JACK, m: jj })
+        let b = beside_car(m, slide, z + pull + s * 1.52, 0.0, -s, 0.0)
+        b.team = team
+        b.number = 33 + q.to_u32()
+        b = stoop(b, 0.30 + 0.34 * up)
+        b.hl = b.here(jj.point(v3(if s > 0.0 { -0.13 } else { -0.13 }, 0.87, 0.99)))
+        b.hr = b.here(jj.point(v3(if s > 0.0 { 0.13 } else { 0.13 }, 0.87, 0.99)))
+        if b.hl.x < b.hr.x {
+            let x = b.hl
+            b.hl = b.hr
+            b.hr = x
+        }
+        g.person(b)
+    }
+    // Two steady the car, one shows the board.
+    for q in 0..2 {
+        let sx: f32 = if q == 0 { 1.0 } else { -1.0 }
+        let touch = smooth(-0.02, 0.05, k) * (1.0 - smooth(0.86, 0.95, k))
+        let b = beside_car(m, sx * mix(1.75, 1.22, touch), -0.35, -sx, 0.08, 0.0)
+        b.team = team
+        b.number = 36 + q.to_u32()
+        b = stoop(b, 0.42 * touch)
+        let rest = akimbo(b, t, q.to_f32() * 0.4)
+        b.hl = rest.hl.lerp(b.here(m.point(v3(sx * 0.33, 0.70, -0.35 - sx * -0.16))), touch)
+        b.hr = rest.hr.lerp(b.here(m.point(v3(sx * 0.33, 0.70, -0.35 - sx * 0.16))), touch)
+        g.person(b)
+    }
+    let show = 1.0 - smooth(0.0, 0.06, k)
+    let b = beside_car(m, lane * 1.95, 4.4, lane * -0.35, -1.0, 0.0)
+    b.team = team
+    b.number = 39
+    b = idle(b, t, 0.7)
+    if show > 0.02 {
+        b.hl = v3(0.10, 1.22, 0.42)
+        b.hr = v3(0.02, 1.02, 0.36)
+        b.elbow = 0.5
+        g.r.gear.push(Gear { kind: W_BOARD, m: M4.yaw(b.frame().point(v3(0.06, 1.26, 0.44)), b.yaw) })
+    }
+    g.person(b)
+}
+
+/// The box a team works in, as a frame: +z along the lap.
+fn Game.box_frame(g: Game, team: u32) -> M4 {
+    let t = g.track
+    let i = ((box_at(t, team) + t.len) / t.ds).to_u64() % t.p.len()
+    let sg: f32 = if t.pit == 0 { 1.0 } else { -1.0 }
+    let p = t.beside(i, sg * (t.half[i] + PIT_BOX))
+    p.y = t.ground(i, p).y
+    M4.yaw(p, flat_yaw(t.d[i]))
+}
+
+/// Everyone in the pit lane this frame, as far as the lens can see them.
+pub fn Game.pit_people(mut g: Game) {
+    let lane: f32 = if g.track.pit == 0 { 1.0 } else { -1.0 }
+    let reach: f32 = if g.r.mobile { 70.0 } else { 150.0 }
+    for team in 0u32..10 {
+        let f = g.box_frame(team)
+        let at = v3(f.m[12], f.m[13], f.m[14])
+        if at.sub(g.cam.p).len2() > reach * reach { continue }
+        // Is one of this team's cars due, here, or just gone?
+        let busy = false
+        for i in 0..g.race.cars.len() {
+            let d = g.race.cars[i]
+            if d.who / 2 != team || d.pit == 0 || busy { continue }
+            let away = if d.pit == 4 { -d.pit_t } else { 0.0 }
+            if d.pit == 4 && away > 5.0 { continue }
+            if d.pit == 1 && i > 0 { continue }
+            busy = true
+            let k = if d.pit < 3 { -1.0 } else if d.pit == 4 { 1.0 + away } else { 1.0 - d.pit_t / fmax(d.pit_d, 0.1) }
+            let m = if d.pit == 3 { d.car.frame_at(0.0) } else { f }
+            m.m[13] = at.y
+            g.pit_crew(m, team, k, away, d.old, d.next, d.worn, lane)
+        }
+        // The rest watch from the garage door and the wall.
+        let t = g.t
+        for q in 0u32..4 {
+            let s = fract((team * 7 + q * 3).to_f32() * 0.317)
+            if q == 3 {
+                let b = beside_car(f, -lane * (PIT_BOX - PIT_WALL - 1.0), -1.4 + s * 3.0, -lane, 0.0, 0.0)
+                b.team = team
+                b.number = 40
+                b = crossed(b, t, s)
+                g.person(b)
+                continue
+            }
+            let x = lane * (PIT_FRONT - PIT_BOX - 0.55 - s * 0.6)
+            let b = beside_car(f, x, -3.4 + q.to_f32() * 3.1 + s, -lane, 0.35 - s * 0.7, 0.0)
+            b.team = team
+            b.number = 41 + q
+            b = match (q + team) % 3 { 0 => crossed(b, t, s), 1 => akimbo(b, t, s), _ => idle(b, t, s) }
+            if (q + team) % 3 == 2 {
+                b.hl = v3(0.10, 1.16, 0.30)
+                b.hr = v3(-0.05, 1.22, 0.30)
+                b.nod = 0.42
+                b.turn = 0.0
+                g.r.gear.push(Gear { kind: W_TABLET, m: b.frame().mul(M4.basis(v3(-1.0, 0.0, 0.0), v3(0.0, 0.62, 0.78), v3(0.0, 0.78, -0.62), v3(0.02, 1.16, 0.33))) })
+            }
+            g.person(b)
+        }
+    }
+}
+
+/// Mechanics round a car on the grid: one at a wheel, one at the cockpit, one with the umbrella, one behind.
+pub fn Game.grid_people(mut g: Game, m: M4, team: u32, seed: f32, much: u32) {
+    let t = g.t + seed * 40.0
+    let side: f32 = if seed > 0.5 { 1.0 } else { -1.0 }
+    for q in 0u32..much {
+        let s = fract(seed * 7.3 + q.to_f32() * 0.271)
+        if q == 0 {
+            let b = beside_car(m, side * 1.62, AXLE, -side, 0.0, 0.0)
+            b.team = team
+            b.number = 50
+            b = kneel(b, 0.42)
+            b.hl = b.here(m.point(v3(side * 1.02, 0.62 + 0.02 * sinf(t * 2.0), AXLE - side * 0.17)))
+            b.hr = b.here(m.point(v3(side * 1.02, 0.60, AXLE + side * 0.17)))
+            g.person(b)
+        } else if q == 1 {
+            let b = beside_car(m, side * 0.98, 0.30, -side, -0.12, 0.0)
+            b.team = team
+            b.number = 51
+            b = stoop(b, 0.50)
+            b.hl = b.here(m.point(v3(side * 0.36, 0.72, 0.30 - side * 0.20)))
+            b.hr = v3(-0.24, 0.86, 0.26).lerp(b.here(m.point(v3(side * 0.30, 0.92, 0.36 + side * 0.10))), 0.5 + 0.5 * sinf(t * 1.1))
+            b.nod = 0.15 + 0.10 * sinf(t * 2.3)
+            g.person(b)
+        } else if q == 2 {
+            let b = beside_car(m, -side * 0.98, -0.05, side, 0.15, 0.0)
+            b.team = team
+            b.number = 52
+            b = idle(b, t, s)
+            b.hl = v3(0.10, 1.30, 0.34)
+            b.hr = v3(0.02, 1.12, 0.32)
+            b.elbow = 0.5
+            let h = b.frame().point(v3(0.06, 1.28, 0.36))
+            let top = m.dir(v3(side * 0.30, 1.0, 0.06)).norm()
+            let zz = m.dir(v3(0.0, 0.0, 1.0))
+            let x = top.cross(zz).norm()
+            g.r.gear.push(Gear { kind: W_BROLLY, m: M4.basis(x, top, x.cross(top), h) })
+            g.person(b)
+        } else if q == 3 {
+            let b = beside_car(m, 0.35 * side, -3.05, 0.0, 1.0, 0.0)
+            b.team = team
+            b.number = 53
+            b = idle(b, t, s)
+            b.hl = v3(0.10, 1.16, 0.30)
+            b.hr = v3(-0.05 + 0.05 * sinf(t * 5.0), 1.22, 0.30)
+            b.nod = 0.42
+            b.turn = 0.0
+            g.r.gear.push(Gear { kind: W_TABLET, m: b.frame().mul(M4.basis(v3(-1.0, 0.0, 0.0), v3(0.0, 0.62, 0.78), v3(0.0, 0.78, -0.62), v3(0.02, 1.16, 0.33))) })
+            g.person(b)
+        } else {
+            // A camera crew at the front of the grid.
+            let b = beside_car(m, -side * 1.7, 3.1, side * 0.55, -1.0, 0.0)
+            b.team = 5
+            b.number = 60
+            b = idle(b, t, s)
+            b.turn = 0.0
+            b.hl = v3(-0.10, 1.47, 0.36)
+            b.hr = v3(-0.24, 1.45, 0.26)
+            b.elbow = 0.8
+            g.r.gear.push(Gear { kind: W_CAMERA, m: b.frame().mul(M4.yaw(v3(-0.235, 1.49, 0.06), 0.0)) })
+            g.person(b)
+        }
+    }
+}

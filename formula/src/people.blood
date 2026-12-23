@@ -1,0 +1,316 @@
+/// The people of the pit lane: one sculpted figure in overalls and a helmet, fifteen bones, and a
+/// small set of rules that turn "hands here, feet there" into a body.
+namespace formula
+
+pub const M_BODY: u32 = 21
+const BONES: u64 = 15
+
+// Where the joints sit in the modelled stance: arms held out and down at forty-five degrees.
+const J_PELVIS: V3 = V3 { x: 0.0, y: 0.97, z: 0.0 }
+const J_CHEST: V3 = V3 { x: 0.0, y: 1.13, z: -0.005 }
+const J_HEAD: V3 = V3 { x: 0.0, y: 1.505, z: 0.0 }
+const J_SHOULDER: V3 = V3 { x: 0.180, y: 1.425, z: -0.010 }
+const J_HIP: V3 = V3 { x: 0.092, y: 0.935, z: 0.0 }
+const L_UPPER: f32 = 0.285
+const L_FORE: f32 = 0.262
+const L_THIGH: f32 = 0.430
+const L_SHIN: f32 = 0.420
+const R2: f32 = 0.70710678
+
+/// A figure for this frame. Everything but `p` is in the figure's own frame: +x its left, +z ahead.
+@derive(Copy)
+pub struct Body {
+    pub p: V3 = V3 {},
+    pub yaw: f32 = 0.0,
+    /// Pelvis, and how far the chest leans forward, sideways and turns.
+    pub hip: V3 = V3 { x: 0.0, y: 0.955, z: 0.0 },
+    pub lean: f32 = 0.0, pub side: f32 = 0.0, pub twist: f32 = 0.0,
+    /// Head: turn and nod on top of the chest.
+    pub turn: f32 = 0.0, pub nod: f32 = 0.0,
+    /// Wrists and ankles.
+    pub hl: V3 = V3 { x: 0.25, y: 0.88, z: 0.08 },
+    pub hr: V3 = V3 { x: -0.25, y: 0.88, z: 0.08 },
+    pub fl: V3 = V3 { x: 0.115, y: 0.085, z: 0.02 },
+    pub fr: V3 = V3 { x: -0.115, y: 0.085, z: -0.02 },
+    /// Elbows: 0 hangs them low, 1 lifts them out sideways.
+    pub elbow: f32 = 0.25,
+    /// Knees: how far they splay.
+    pub splay: f32 = 0.15,
+    pub toe: f32 = 0.0,
+    /// Wrists: 0 palms ahead, a quarter turn palms in, a half turn palms back or down.
+    pub palm: f32 = 1.35,
+    pub team: u32 = 0, pub number: u32 = 0,
+    /// 0 pit crew, 1 driver, 2 marshal.
+    pub kind: u32 = 0,
+    pub size: f32 = 1.0,
+}
+
+/// Something carried, stood upon or drunk from.
+@derive(Copy)
+pub struct Gear { pub kind: u32, pub m: M4 }
+/// A wheel that is not on a car.
+@derive(Copy)
+pub struct Spare { pub m: M4, pub compound: u32, pub team: u32, pub wear: f32 }
+
+fn fold(p: V3, k: f32) -> f32 {
+    // Cloth gathers where the body bends: elbows, knees, waist and ankles.
+    let ax = absf(p.x)
+    let waist = smooth(0.16, 0.02, absf(p.y - 1.06))
+    let knee = smooth(0.17, 0.03, absf(p.y - 0.50)) * smooth(0.30, 0.22, ax)
+    let ankle = smooth(0.14, 0.02, absf(p.y - 0.17))
+    let along = (ax - J_SHOULDER.x) * R2 + (J_SHOULDER.y - p.y) * R2
+    let arm = smooth(0.20, 0.26, ax) * (smooth(0.14, 0.02, absf(along - L_UPPER)) + 0.8 * smooth(0.12, 0.02, absf(along - 0.50)))
+    let w = sinf(p.y * 118.0 + ax * 46.0 + sinf(p.z * 31.0 + ax * 17.0) * 1.7) * 0.6 + sinf(p.y * 71.0 - p.z * 53.0 + 1.3) * 0.4
+    let v = sinf(along * 128.0 + p.z * 38.0 + sinf(p.y * 23.0) * 1.4)
+    k * (w * (waist * 0.8 + knee + ankle * 1.2) + v * arm)
+}
+
+fn figure(q: V3) -> f32 {
+    let p = v3(absf(q.x), q.y, q.z)
+    // Trunk: hips, waist, ribs, the slope of the shoulders.
+    let d = ellip(p, v3(0.0, 0.985, -0.012), v3(0.168, 0.135, 0.122))
+    d = smin(d, ellip(p, v3(0.0, 1.145, 0.0), v3(0.158, 0.155, 0.112)), 0.075)
+    d = smin(d, ellip(p, v3(0.0, 1.315, -0.004), v3(0.176, 0.165, 0.122)), 0.075)
+    d = smin(d, limb(p, v3(0.0, 1.455, -0.012), v3(0.150, 1.430, -0.012), 0.062, 0.068), 0.060)
+    // Seat.
+    d = smin(d, ellip(p, v3(0.078, 0.945, -0.055), v3(0.088, 0.095, 0.085)), 0.050)
+    // Arms.
+    let s = J_SHOULDER
+    let el = v3(s.x + L_UPPER * R2, s.y - L_UPPER * R2, s.z)
+    let wr = v3(el.x + L_FORE * R2, el.y - L_FORE * R2, s.z)
+    let a = smin(limb(p, s, el, 0.069, 0.052), limb(p, el, wr, 0.053, 0.040), 0.025)
+    d = smin(d, a, 0.045)
+    // Legs: thigh, calf set back a little, boot.
+    let kn = v3(J_HIP.x + 0.006, J_HIP.y - L_THIGH, 0.012)
+    let an = v3(J_HIP.x + 0.010, J_HIP.y - L_THIGH - L_SHIN, 0.0)
+    let l = smin(limb(p, v3(J_HIP.x, J_HIP.y - 0.02, 0.0), kn, 0.094, 0.066), limb(p, kn.add(v3(0.0, 0.0, -0.006)), an.add(v3(0.0, 0.06, -0.004)), 0.064, 0.054), 0.030)
+    l = smin(l, ellip(p, v3(kn.x, 0.375, -0.022), v3(0.062, 0.125, 0.066)), 0.03)
+    d = smin(d, l, 0.030)
+    d += fold(p, 0.0032)
+    // Hem over the boot, then the boot itself: heel, instep, toe, sole.
+    let boot = limb(p, v3(an.x, 0.150, -0.012), v3(an.x, 0.060, -0.018), 0.044, 0.042)
+    boot = smin(boot, limb(p, v3(an.x, 0.062, 0.0), v3(an.x + 0.012, 0.040, 0.135), 0.044, 0.034), 0.03)
+    boot = smax(boot, 0.004 - p.y, 0.008)
+    d = smin(d, boot, 0.006)
+    // Gloves: cuff, palm, a mitten of fingers half closed, thumb.
+    let w1 = v3(R2, -R2, 0.0)
+    let palm = wr.mad(w1, 0.052)
+    let g = limb(p, wr.mad(w1, -0.045), wr.mad(w1, 0.012), 0.043, 0.035)
+    g = smin(g, ellip(p, palm, v3(0.045, 0.048, 0.027)), 0.020)
+    // Knuckles, then the fingers folding back over the palm.
+    let kn1 = wr.mad(w1, 0.088)
+    g = smin(g, limb(p, kn1.add(v3(0.0, 0.0, 0.002)), wr.mad(w1, 0.106).add(v3(0.0, 0.0, 0.030)), 0.027, 0.024), 0.014)
+    g = smin(g, limb(p, wr.mad(w1, 0.106).add(v3(0.0, 0.0, 0.030)), wr.mad(w1, 0.080).add(v3(0.0, 0.0, 0.052)), 0.022, 0.018), 0.008)
+    g = smin(g, limb(p, wr.mad(w1, 0.026).add(v3(-0.018, -0.018, 0.022)), wr.mad(w1, 0.070).add(v3(-0.016, -0.016, 0.056)), 0.016, 0.013), 0.010)
+    d = smin(d, g, 0.006)
+    // Neck and the roll of the collar.
+    d = smin(d, limb(p, v3(0.0, 1.47, -0.008), v3(0.0, 1.56, 0.004), 0.066, 0.060), 0.030)
+    d
+}
+
+/// Which bones carry a point of the model, and how much of it belongs to the second.
+fn weigh(p: V3) -> (u32, u32, f32) {
+    let left = p.x >= 0.0
+    let ax = absf(p.x)
+    let along = (ax - J_SHOULDER.x) * R2 + (J_SHOULDER.y - p.y) * R2
+    let arm: u32 = if left { 3 } else { 6 }
+    let leg: u32 = if left { 9 } else { 12 }
+    // The arm starts past the shoulder seam and hangs clear of the ribs.
+    let out = (ax - J_SHOULDER.x) * R2 - (J_SHOULDER.y - p.y) * R2
+    if ax > 0.13 && along > -0.10 && p.y > 0.78 && absf(out) < 0.13 && (ax > 0.215 || p.y > 1.36) {
+        if along > L_UPPER + L_FORE - 0.06 { return (arm + 1, arm + 2, smooth(L_UPPER + L_FORE - 0.035, L_UPPER + L_FORE + 0.025, along)) }
+        if along > 0.16 { return (arm, arm + 1, smooth(L_UPPER - 0.060, L_UPPER + 0.060, along)) }
+        return (1, arm, smooth(-0.055, 0.070, along))
+    }
+    if p.y > 1.455 { return (1, 2, smooth(1.475, 1.555, p.y)) }
+    if p.y > 0.985 { return (0, 1, smooth(1.015, 1.215, p.y)) }
+    if p.y > 0.66 { return (0, leg, smooth(0.985, 0.820, p.y - absf(p.x) * 0.25 + 0.03)) }
+    if p.y > 0.24 { return (leg, leg + 1, smooth(J_HIP.y - L_THIGH + 0.070, J_HIP.y - L_THIGH - 0.070, p.y)) }
+    (leg + 1, leg + 2, smooth(0.125, 0.075, p.y))
+}
+
+fn Mesh.rig(mut m: Mesh, from: u64, finish: u32, whole: i32) {
+    let k = from
+    while k < m.v.len() {
+        let p = v3(f32.from_bits(m.v[k]), f32.from_bits(m.v[k + 1]), f32.from_bits(m.v[k + 2]))
+        let w = if whole >= 0 { (whole.to_u32(), whole.to_u32(), 0.0f32) } else { weigh(p) }
+        m.v[k + 3] = (m.v[k + 3] & 0xffffff) | (snorm(w.2) << 24)
+        m.v[k + 7] = mat4b(M_BODY, w.0, finish, w.1)
+        k += 8
+    }
+}
+
+/// Three levels of detail of the same figure.
+pub fn build_people(mut m: Mesh, mobile: bool) -> [Range; 3] {
+    let out: [Range; 3] = [Range {}; 3]
+    for lod in 0..3 {
+        let a = m.mark()
+        let from = m.v.len()
+        let cell: f32 = if lod == 0 { if mobile { 0.022 } else { 0.0145 } } else if lod == 1 { 0.032 } else { 0.062 }
+        surface(mut m, v3(0.0, 0.0, -0.17), v3(0.66, 1.56, 0.20), cell, 0.0, |p| figure(p), |p, n| 0xffffffff)
+        m.rig(from, 0, -1)
+        // The helmet is the driver's own, lifted to standing height.
+        let n: u32 = [20u32, 9, 6][lod]
+        let h = m.v.len()
+        m.patch(n * 2, n, true, |u, v| {
+            let a = u * TAU
+            let b = v * PI
+            let s = sinf(b)
+            let z = sinf(a) * s
+            let y = cosf(b)
+            v3(cosf(a) * s * 0.124, 1.655 + y * 0.136 - 0.022 * fmax(z, 0.0) * fmax(-y, 0.0), 0.010 + z * (0.150 + 0.014 * fmax(-y, 0.0)))
+        })
+        m.rig(h, 1, 2)
+        out[lod] = Range { first: a, count: m.mark() - a }
+    }
+    out
+}
+
+/// The turn that carries one pair of directions onto another, about a joint.
+fn swing(j0: V3, y0: V3, z0: V3, j1: V3, y1: V3, z1: V3) -> M4 {
+    let x0 = y0.cross(z0).norm()
+    let zz0 = x0.cross(y0)
+    let x1 = y1.cross(z1).norm()
+    let zz1 = x1.cross(y1)
+    // R = B1 * B0^T
+    let a = v3(x1.x * x0.x + y1.x * y0.x + zz1.x * zz0.x, x1.y * x0.x + y1.y * y0.x + zz1.y * zz0.x, x1.z * x0.x + y1.z * y0.x + zz1.z * zz0.x)
+    let b = v3(x1.x * x0.y + y1.x * y0.y + zz1.x * zz0.y, x1.y * x0.y + y1.y * y0.y + zz1.y * zz0.y, x1.z * x0.y + y1.z * y0.y + zz1.z * zz0.y)
+    let c = v3(x1.x * x0.z + y1.x * y0.z + zz1.x * zz0.z, x1.y * x0.z + y1.y * y0.z + zz1.y * zz0.z, x1.z * x0.z + y1.z * y0.z + zz1.z * zz0.z)
+    let t = j1.sub(a.scale(j0.x)).sub(b.scale(j0.y)).sub(c.scale(j0.z))
+    M4.basis(a, b, c, t)
+}
+
+/// The middle joint of a two-part limb that reaches from `a` toward `b`, bent toward `pole`.
+fn bend_at(a: V3, b: V3, la: f32, lb: f32, pole: V3) -> (V3, V3, V3) {
+    let r = b.sub(a)
+    let d = clampf(r.length(), absf(la - lb) + 0.02, (la + lb) * 0.998)
+    let u = r.norm()
+    let side = pole.sub(u.scale(pole.dot(u))).norm()
+    let x = (la * la - lb * lb + d * d) / (2.0 * d)
+    let h = fmax(la * la - x * x, 0.0).sqrt()
+    (a.mad(u, x).mad(side, h), a.mad(u, d), side)
+}
+
+/// Up and ahead for a trunk turned by `t`, leaning `l` forward and `s` sideways.
+fn turned(t: f32, l: f32, s: f32) -> (V3, V3) {
+    let up = v3(0.0, 1.0, 0.0)
+    let f = v3(sinf(t), 0.0, cosf(t))
+    let r = v3(cosf(t), 0.0, -sinf(t))
+    (up.scale(cosf(l) * cosf(s)).add(f.scale(sinf(l))).add(r.scale(sinf(s))).norm(), f.scale(cosf(l)).sub(up.scale(sinf(l))).norm())
+}
+
+/// Fifteen bone matrices from a figure's targets.
+pub fn Body.pose(b: Body) -> [M4; 15] {
+    let out: [M4; 15] = [M4.ident(); 15]
+    let up = v3(0.0, 1.0, 0.0)
+    let fwd = v3(0.0, 0.0, 1.0)
+    // The chest: lean about the hips, with a share taken by the pelvis.
+    let a = turned(b.twist * 0.35, b.lean * 0.45, b.side * 0.5)
+    out[0] = swing(J_PELVIS, up, fwd, b.hip, a.0, a.1)
+    let c = turned(b.twist, b.lean, b.side)
+    let j1 = out[0].point(J_CHEST)
+    out[1] = swing(J_CHEST, up, fwd, j1, c.0, c.1)
+    let h = turned(b.twist + b.turn, b.lean * 0.35 + b.nod, b.side * 0.4)
+    out[2] = swing(J_HEAD, up, fwd, out[1].point(J_HEAD), h.0, h.1)
+    for q in 0u64..2 {
+        let sx: f32 = if q == 0 { 1.0 } else { -1.0 }
+        let d0 = v3(sx * R2, -R2, 0.0)
+        // Arm.
+        let s0 = v3(sx * J_SHOULDER.x, J_SHOULDER.y, J_SHOULDER.z)
+        let s1 = out[1].point(s0)
+        let hand = if q == 0 { b.hl } else { b.hr }
+        // Shoulders ride up a little when the hands go overhead.
+        s1 = s1.add(c.0.scale(0.055 * smooth(1.35, 1.95, hand.y)))
+        let pole = v3(sx * mix(0.25, 1.1, b.elbow), mix(-0.75, -0.10, b.elbow), -0.80)
+        let e = bend_at(s1, hand, L_UPPER, L_FORE, out[1].dir(pole))
+        let front = e.2.scale(-1.0)
+        let e0 = s0.mad(d0, L_UPPER)
+        let w0 = e0.mad(d0, L_FORE)
+        let k = 3 + q * 3
+        out[k] = swing(s0, d0, fwd, s1, e.0.sub(s1).norm(), front)
+        let df = e.1.sub(e.0).norm()
+        out[k + 1] = swing(e0, d0, fwd, e.0, df, front)
+        let pf = front.sub(df.scale(front.dot(df))).norm()
+        out[k + 2] = swing(w0, d0, fwd, e.1, df, pf.scale(cosf(b.palm)).add(df.cross(pf).scale(sinf(b.palm) * sx)))
+        // Leg.
+        let t0 = v3(sx * J_HIP.x, J_HIP.y, J_HIP.z)
+        let t1 = out[0].point(t0)
+        let foot = if q == 0 { b.fl } else { b.fr }
+        let g = bend_at(t1, foot, L_THIGH, L_SHIN, v3(sx * b.splay, 0.12, 1.0).norm())
+        let dn = v3(0.0, -1.0, 0.0)
+        let n0 = t0.mad(dn, L_THIGH)
+        let a0 = n0.mad(dn, L_SHIN)
+        let r = 9 + q * 3
+        out[r] = swing(t0, dn, fwd, t1, g.0.sub(t1).norm(), g.2)
+        out[r + 1] = swing(n0, dn, fwd, g.0, g.1.sub(g.0).norm(), g.2)
+        // Feet stay flat while they carry weight and point when they do not.
+        let lift = fmax(foot.y - 0.10, 0.0)
+        let fz = v3(sx * (0.16 + b.splay * 0.25), -clampf(lift * 2.2 + b.toe, 0.0, 1.3), 1.0).norm()
+        let fy = v3(0.0, -1.0, 0.0).sub(fz.scale(-fz.y)).norm()
+        out[r + 2] = swing(a0, dn, fwd, g.1, fy, fz)
+    }
+    out
+}
+
+/// Where a figure holds something in its left (0) or right (1) hand, as a frame: +y along the fingers.
+pub fn grip(b: Body, bones: [M4; 15], hand: u64) -> M4 {
+    let sx: f32 = if hand == 0 { 1.0 } else { -1.0 }
+    let d0 = v3(sx * R2, -R2, 0.0)
+    let w = v3(sx * J_SHOULDER.x, J_SHOULDER.y, J_SHOULDER.z).mad(d0, L_UPPER + L_FORE + 0.075).add(v3(0.0, 0.0, 0.030))
+    let m = bones[5 + hand * 3]
+    let y = m.dir(d0)
+    let z = m.dir(v3(0.0, 0.0, 1.0))
+    b.frame().mul(M4.basis(y.cross(z), y, z, m.point(w)))
+}
+pub fn Body.frame(b: Body) -> M4 {
+    let m = M4.yaw(b.p, b.yaw)
+    for e in 0..12 { m.m[e] *= b.size }
+    m
+}
+
+/// Lays this frame's figures out for the card: rows of roots, then the bones they point at.
+pub fn Render.emit_people(mut r: Render, f: Frustum, eye: V3) {
+    if r.people.len() == 0 { return }
+    let near: f32 = if r.mobile { 7.0 } else { 16.0 }
+    let far: f32 = if r.mobile { 22.0 } else { 48.0 }
+    let bones: Vec<u32> = []
+    let level: Vec<u32> = []
+    let shade: Vec<bool> = []
+    for b in r.people {
+        let d2 = b.p.sub(eye).len2()
+        let seen = f.sphere(b.p.add(v3(0.0, 0.95, 0.0)), 1.35) && d2 < 220.0 * 220.0
+        let close = d2 < 45.0 * 45.0
+        level.push(if !seen { 9 } else if d2 < near * near { 0 } else if d2 < far * far { 1 } else { 2 })
+        shade.push(close)
+        bones.push(r.texels())
+        if seen || close {
+            let pose = b.pose()
+            for k in 0..15 {
+                let m = pose[k].m
+                for e in 0..3 { for x in [m[e], m[4 + e], m[8 + e], m[12 + e]] { r.inst.push(x) } }
+            }
+        }
+    }
+    for pass in 0..2 {
+        for lod in 0u32..3 {
+            let base = r.texels()
+            let n: u32 = 0
+            for k in 0..r.people.len() {
+                let ok = if pass == 0 { level[k] == lod } else { lod == 1 && shade[k] }
+                if ok {
+                    let b = r.people[k]
+                    push_row(mut r.inst, b.frame(), (b.team + b.number * 16).to_f32(), bones[k].to_f32(), 0.0, b.kind.to_f32())
+                    n += 1
+                }
+            }
+            if n > 0 {
+                let q = Batch { r: r.folk[lod.to_u64()], base, n, vao: 3, prog: PR_CAR }
+                if pass == 1 { r.cast.push(q) } else {
+                    r.near.push(q)
+                    q.r = r.folk[if lod == 0 { 1u64 } else { lod.to_u64() }]
+                    r.mirror.push(q)
+                }
+            }
+        }
+    }
+}

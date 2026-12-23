@@ -644,10 +644,14 @@ fn World.landmarks(mut w: World, t: Track) {
         if f.y > -900.0 { w.castle(f, 0.7) }
         let row = (w.gn * 3 / 10).to_f32() * w.gc + w.gz
         let cx = w.coast[(w.gn * 3 / 10)]
+        w.sights.push(v3(cx + 210.0, 12.0, row + 120.0))
         w.mole(v3(cx - 6.0, 0.0, row), v3(cx + 210.0, 0.0, row + 120.0))
     } else if t.id == L_LIONHEART {
         let k = w.spot(110.0, 330.0, 46.0, 0.9, ahead)
-        if k.y > -900.0 { w.castle(k.add(v3(0.0, 1.0, 0.0)), 0.4) }
+        if k.y > -900.0 {
+            w.sights.push(k.add(v3(0.0, 10.0, 0.0)))
+            w.castle(k.add(v3(0.0, 1.0, 0.0)), 0.4)
+        }
         let v = w.spot(70.0, 260.0, 16.0, 0.0, start)
         if v.y > -900.0 { w.church(v, 1.1, true) }
         for q in 0..9 {
@@ -662,7 +666,10 @@ fn World.landmarks(mut w: World, t: Track) {
         let z = w.gz + row.to_f32() * w.gc
         let sx = -w.coast[row]
         let k = w.spot(26.0, 130.0, 24.0, 0.0, v3(sx, 0.0, z))
-        if k.y > -900.0 { w.wheel(k, 1.2) }
+        if k.y > -900.0 {
+            w.sights.push(k.add(v3(0.0, 30.0, 0.0)))
+            w.wheel(k, 1.2)
+        }
         let r2 = w.gn / 5
         let zz = w.gz + r2.to_f32() * w.gc
         w.span(v3(-w.coast[r2] + 60.0, 0.0, zz), v3(-w.coast[r2] - 3400.0, 0.0, zz + 900.0))
@@ -681,10 +688,14 @@ fn World.landmarks(mut w: World, t: Track) {
         let a = v3(c.x - 420.0, 0.0, c.z + 80.0)
         let best = w.spot(90.0, 300.0, 20.0, -0.4, ahead)
         if best.y > -900.0 { a = best }
+        w.sights.push(v3(a.x, a.y + 20.0, a.z))
         w.viaduct(v3(a.x - 130.0, 0.0, a.z - 60.0), v3(a.x + 130.0, 0.0, a.z + 60.0), a.y + 34.0)
     } else {
         let k = w.spot(55.0, 210.0, 34.0, 0.0, ahead)
-        if k.y > -900.0 { w.arch(k, atan2f(ahead.x - k.x, ahead.z - k.z), 1.25) }
+        if k.y > -900.0 {
+            w.sights.push(k.add(v3(0.0, 12.0, 0.0)))
+            w.arch(k, atan2f(ahead.x - k.x, ahead.z - k.z), 1.25)
+        }
         let q = w.spot(70.0, 300.0, 26.0, 0.0, t.p[t.p.len() * 6 / 10])
         if q.y > -900.0 { w.arch(q, 0.9, 0.85) }
     }

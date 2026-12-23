@@ -1,0 +1,177 @@
+/// Things people hold, stand on and drink from: podium, trophy, bottle, wheel gun, jacks, umbrella, camera.
+namespace formula
+
+pub const W_PODIUM: u32 = 0
+pub const W_TROPHY: u32 = 1
+pub const W_BOTTLE: u32 = 2
+pub const W_GUN: u32 = 3
+pub const W_JACK: u32 = 4
+pub const W_BROLLY: u32 = 5
+pub const W_CAMERA: u32 = 6
+pub const W_BOARD: u32 = 7
+pub const W_CROWN: u32 = 8
+pub const W_TABLET: u32 = 9
+
+/// A profile of (radius, height) turned about the upright.
+fn Mesh.spun(mut m: Mesh, prof: [(f32, f32)], seg: u32, rows: u32) {
+    let n = prof.len()
+    m.patch(seg, rows, true, |u, v| {
+        let t = v * (n - 1).to_f32()
+        let i = fmin(floorf(t), (n - 2).to_f32()).to_u64()
+        let f = t - i.to_f32()
+        let r = mix(prof[i].0, prof[i + 1].0, f)
+        v3(cosf(u * TAU) * r, mix(prof[i].1, prof[i + 1].1, f), sinf(u * TAU) * r)
+    })
+}
+fn Mesh.oct(mut m: Mesh, id: u32, tint: u32) { m.set(mat4b(id, 0, OCT, 0), tint) }
+
+pub fn build_gear(mut m: Mesh, mobile: bool) -> [Range; 16] {
+    let out: [Range; 16] = [Range {}; 16]
+    let seg: u32 = if mobile { 20 } else { 40 }
+    let gold = rgba(0.95, 0.72, 0.30, 1.0)
+    let silver = rgba(0.86, 0.87, 0.90, 1.0)
+    let black = rgba(0.12, 0.12, 0.125, 1.0)
+    let red = rgba(0.72, 0.10, 0.06, 1.0)
+    let bone = rgba(0.88, 0.86, 0.82, 1.0)
+    for k in 0u32..10 {
+        let a = m.mark()
+        if k == W_PODIUM {
+            // Stage, three steps, backdrop and its lights. Winner in the middle, facing +z.
+            m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.16, 0.16, 0.17, 1.0))
+            m.aabb(v3(-5.4, -1.2, -2.2), v3(5.4, 0.42, 2.6), ALL)
+            m.set(mat4b(M_GLOW, 105, 0, 0), rgba(1.0, 0.16, 0.08, 1.0))
+            m.aabb(v3(-5.4, 0.36, 2.6), v3(5.4, 0.40, 2.62), ALL)
+            for q in 0..3 {
+                let x: f32 = [0.0f32, -1.72, 1.72][q]
+                let h: f32 = [0.98f32, 0.66, 0.46][q]
+                m.set(mat4b(M_PAINT, 0, 0, 0), bone)
+                m.aabb(v3(x - 0.84, 0.42, -0.70), v3(x + 0.84, 0.42 + h, 0.62), ALL)
+                m.set(mat4b(M_PAINT, 0, 0, 0), black)
+                m.aabb(v3(x - 0.80, 0.42 + h, -0.66), v3(x + 0.80, 0.435 + h, 0.58), ALL)
+                m.set(mat4b(M_GLOW, 130, 0, 0), [rgba(1.0, 0.76, 0.32, 1.0), rgba(0.85, 0.90, 1.0, 1.0), rgba(1.0, 0.52, 0.26, 1.0)][q])
+                m.aabb(v3(x - 0.84, 0.385 + h, 0.62), v3(x + 0.84, 0.405 + h, 0.63), ALL)
+                m.set(mat4b(M_TEXT, 95, 0, 0), [rgba(0.90, 0.62, 0.22, 1.0), rgba(0.40, 0.42, 0.46, 1.0), rgba(0.62, 0.30, 0.14, 1.0)][q])
+                let s: str = match q { 0 => "1", 1 => "2", _ => "3" }
+                let z: f32 = fmin(h * 0.62, 0.46)
+                m.text(s, v3(x - text_width(s) * z / 12.0, 0.42 + (h - z) * 0.46, 0.640), v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), z)
+            }
+            // Backdrop: dark panels with a red edge, the name across the top, light bars down both sides.
+            m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.20, 0.035, 0.035, 1.0))
+            m.aabb(v3(-4.9, 0.42, -2.0), v3(4.9, 4.9, -1.8), ALL)
+            for q in 0..9 {
+                m.set(mat4b(M_PAINT, 0, 0, 0), if q % 2 == 0 { rgba(0.30, 0.035, 0.035, 1.0) } else { rgba(0.24, 0.03, 0.03, 1.0) })
+                m.aabb(v3(-4.84 + q.to_f32() * 1.08, 0.48, -1.80), v3(-3.80 + q.to_f32() * 1.08, 4.84, -1.78), ALL)
+            }
+            for q in 0..5 {
+                let b: u32 = [1u32, 0, 10, 0, 2][q]
+                m.set(mat4b(M_BOARD, b, 1, 0), rgba(5.0 / 32.0, 0.0, 0.0, 1.0))
+                m.quad_uv(v3(-4.75 + q.to_f32() * 1.92, 1.75, -1.76), v3(-2.93 + q.to_f32() * 1.92, 1.75, -1.76), v3(-2.93 + q.to_f32() * 1.92, 2.11, -1.76), v3(-4.75 + q.to_f32() * 1.92, 2.11, -1.76), 0.0, 0.0, 5.0, 1.0)
+            }
+            // The mark, lit from within.
+            m.set(mat4b(M_BOARD, 0, 9, 0), rgba(9.6 / 1.75 / 32.0, 0.0, 0.0, 1.0))
+            m.quad_uv(v3(-4.80, 2.62, -1.755), v3(4.80, 2.62, -1.755), v3(4.80, 4.62, -1.755), v3(-4.80, 4.62, -1.755), 0.0, 0.0, 4.8, 1.0)
+            m.set(mat4b(M_GLOW, 150, 0, 0), rgba(1.0, 0.20, 0.10, 1.0))
+            m.aabb(v3(-4.98, 0.42, -1.86), v3(-4.90, 4.98, -1.76), ALL)
+            m.aabb(v3(4.90, 0.42, -1.86), v3(4.98, 4.98, -1.76), ALL)
+            m.aabb(v3(-4.98, 4.90, -1.86), v3(4.98, 4.98, -1.76), ALL)
+        } else if k == W_TROPHY {
+            m.oct(M_CHROME, gold)
+            m.spun([(0.0, 0.0), (0.075, 0.0), (0.078, 0.012), (0.070, 0.030), (0.030, 0.055), (0.016, 0.090), (0.014, 0.125), (0.024, 0.140), (0.016, 0.155), (0.034, 0.180), (0.072, 0.225), (0.092, 0.290), (0.098, 0.360), (0.106, 0.395), (0.101, 0.396), (0.090, 0.350), (0.060, 0.240), (0.0, 0.215)], seg, 68)
+            for q in 0..2 {
+                let s: f32 = if q == 0 { 1.0 } else { -1.0 }
+                m.sweep([v3(s * 0.094, 0.350, 0.0), v3(s * 0.150, 0.375, 0.0), v3(s * 0.168, 0.310, 0.0), v3(s * 0.132, 0.235, 0.0), v3(s * 0.072, 0.215, 0.0)], 0.0095, 0.0065, v3(0.0, 0.0, 1.0), 18, 8, false)
+            }
+            m.oct(M_PAINT, black)
+            m.spun([(0.0, -0.075), (0.086, -0.075), (0.086, -0.070), (0.080, -0.002), (0.076, 0.002), (0.0, 0.002)], seg, 20)
+        } else if k == W_CROWN {
+            // The championship trophy: a tall drop of blood in gold on a spiral of red.
+            m.oct(M_CHROME, gold)
+            m.spun([(0.0, 0.20), (0.045, 0.205), (0.090, 0.235), (0.118, 0.290), (0.118, 0.350), (0.098, 0.420), (0.066, 0.495), (0.034, 0.570), (0.012, 0.640), (0.0, 0.690)], seg, 54)
+            m.oct(M_CHROME, rgba(0.90, 0.14, 0.09, 1.0))
+            for q in 0..3 {
+                let o = q.to_f32() * TAU / 3.0
+                let pts: Vec<V3> = []
+                for e in 0..9 {
+                    let t = e.to_f32() / 8.0
+                    let r = 0.080 - 0.045 * sinf(t * PI)
+                    pts.push(v3(cosf(o + t * 3.4) * r, t * 0.235, sinf(o + t * 3.4) * r))
+                }
+                m.sweep(pts, 0.012, 0.012, v3(0.0, 1.0, 0.02), 26, 8, false)
+            }
+            m.oct(M_CHROME, silver)
+            m.spun([(0.0, -0.055), (0.112, -0.055), (0.114, -0.045), (0.108, -0.010), (0.094, 0.004), (0.0, 0.004)], seg, 22)
+        } else if k == W_BOTTLE {
+            m.oct(M_PAINT, rgba(0.10, 0.20, 0.10, 1.0))
+            m.spun([(0.0, 0.0), (0.050, 0.002), (0.056, 0.012), (0.056, 0.180), (0.050, 0.220), (0.026, 0.285), (0.018, 0.320)], 24, 24)
+            m.oct(M_PAINT, bone)
+            m.spun([(0.0568, 0.060), (0.0572, 0.062), (0.0572, 0.140), (0.0568, 0.142)], 24, 3)
+            m.oct(M_CHROME, gold)
+            m.spun([(0.0275, 0.284), (0.0205, 0.320), (0.0200, 0.372), (0.0, 0.374)], 20, 9)
+        } else if k == W_GUN {
+            // A wheel gun, held along +y with the socket at the far end.
+            m.oct(M_PAINT, red)
+            m.spun([(0.0, -0.05), (0.052, -0.045), (0.060, 0.0), (0.060, 0.150), (0.046, 0.180), (0.0, 0.180)], 24, 20)
+            m.oct(M_CHROME, silver)
+            m.spun([(0.034, 0.178), (0.036, 0.200), (0.036, 0.232), (0.060, 0.240), (0.062, 0.310), (0.048, 0.312), (0.046, 0.270), (0.0, 0.268)], 24, 28)
+            m.oct(M_PAINT, black)
+            m.pipe(v3(0.0, 0.02, 0.0), v3(0.0, 0.0, -0.16), 0.024, 0.021, 12, false)
+            m.sweep([v3(0.0, 0.0, -0.16), v3(0.03, -0.12, -0.30), v3(0.10, -0.34, -0.22), v3(0.18, -0.42, 0.05)], 0.012, 0.012, v3(1.0, 0.0, 0.0), 14, 7, false)
+        } else if k == W_JACK {
+            // Origin on the ground under the nose, handle toward +z.
+            m.set(mat4b(M_PAINT, 0, 0, 0), red)
+            for q in 0..2 {
+                let s: f32 = if q == 0 { 1.0 } else { -1.0 }
+                m.tube(v3(s * 0.22, 0.10, 0.10), v3(s * 0.16, 0.86, 0.98), 0.018, 0.016, 10, true)
+                m.tube(v3(s * 0.22, 0.10, 0.10), v3(s * 0.12, 0.15, -0.26), 0.018, 0.018, 10, true)
+            }
+            m.tube(v3(-0.19, 0.86, 0.98), v3(0.19, 0.86, 0.98), 0.018, 0.018, 10, true)
+            m.set(mat4b(M_PAINT, 0, 0, 0), black)
+            m.aabb(v3(-0.20, 0.13, -0.30), v3(0.20, 0.17, -0.18), ALL)
+            for q in 0..2 {
+                let s: f32 = if q == 0 { 1.0 } else { -1.0 }
+                m.tube(v3(s * 0.22, 0.085, 0.10), v3(s * 0.27, 0.085, 0.10), 0.085, 0.085, 18, true)
+            }
+        } else if k == W_BROLLY {
+            // Held at the origin, canopy overhead.
+            m.set(mat4b(M_CHROME, 1, 0, 0), rgba(0.62, 0.63, 0.66, 1.0))
+            m.tube(v3(0.0, -0.10, 0.0), v3(0.0, 1.02, 0.0), 0.009, 0.009, 8, true)
+            for side in 0..2 {
+                for q in 0u32..8 {
+                    m.oct(M_PAINT, if q % 2 == 0 { rgba(0.62, 0.055, 0.045, 1.0) } else { rgba(0.13, 0.13, 0.135, 1.0) })
+                    m.patch(6, 6, side == 0, |u, v| {
+                        let a = (q.to_f32() + u) * TAU / 8.0
+                        let sag = 1.0 - 0.075 * sinf(u * PI) * v * v
+                        let r = 0.74 * v * sag
+                        v3(cosf(a) * r, 1.04 - 0.27 * v * v - 0.05 * v + (if side == 0 { 0.0f32 } else { -0.004f32 }), sinf(a) * r)
+                    })
+                }
+            }
+        } else if k == W_CAMERA {
+            // A shoulder camera: lens along +z.
+            m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.16, 0.16, 0.17, 1.0))
+            m.aabb(v3(-0.055, 0.0, -0.26), v3(0.055, 0.16, 0.14), ALL)
+            m.aabb(v3(-0.045, 0.02, -0.40), v3(0.045, 0.14, -0.26), ALL)
+            m.tube(v3(0.0, 0.080, 0.14), v3(0.0, 0.080, 0.36), 0.048, 0.056, 22, true)
+            m.tube(v3(0.0, 0.080, 0.36), v3(0.0, 0.080, 0.43), 0.070, 0.074, 22, false)
+            m.set(mat4b(M_CHROME, 1, 0, 0), rgba(0.12, 0.10, 0.20, 1.0))
+            m.tube(v3(0.0, 0.080, 0.372), v3(0.0, 0.080, 0.374), 0.060, 0.060, 22, true)
+            m.set(mat4b(M_GLOW, 120, 0, 0), rgba(1.0, 0.05, 0.03, 1.0))
+            m.aabb(v3(-0.008, 0.162, 0.10), v3(0.008, 0.172, 0.12), ALL)
+        } else if k == W_BOARD {
+            // A pit board on a pole, facing +z.
+            m.set(mat4b(M_PAINT, 0, 0, 0), black)
+            m.tube(v3(0.0, -0.25, 0.0), v3(0.0, 0.62, 0.0), 0.014, 0.014, 8, true)
+            m.aabb(v3(-0.32, 0.60, -0.015), v3(0.32, 1.42, 0.015), ALL)
+            m.set(mat4b(M_TEXT, 118, 0, 0), rgba(1.0, 0.78, 0.18, 1.0))
+            m.text("BOX", v3(-text_width("BOX") * 0.24 / 12.0, 1.10, 0.018), v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), 0.24)
+            m.text("BOX", v3(-text_width("BOX") * 0.24 / 12.0, 0.76, 0.018), v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), 0.24)
+        } else {
+            m.set(mat4b(M_PAINT, 0, 0, 0), black)
+            m.aabb(v3(-0.13, 0.0, -0.005), v3(0.13, 0.19, 0.005), ALL)
+            m.set(mat4b(M_GLOW, 70, 0, 0), rgba(0.55, 0.78, 1.0, 1.0))
+            m.aabb(v3(-0.12, 0.012, 0.005), v3(0.12, 0.178, 0.0058), ALL)
+        }
+        out[k.to_u64()] = Range { first: a, count: m.mark() - a }
+    }
+    out
+}

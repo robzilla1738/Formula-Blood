@@ -46,14 +46,14 @@ pub struct Driver {
     /// Where the driver wants to be relative to the ideal line, and how hard they push.
     pub off: f32, pub pace: f32, pub nerve: f32, pub react: f32, pub stuck: f32,
     /// Pit stop: 0 racing, 1 called in, 2 in the lane, 3 stopped, 4 leaving.
-    pub pit: u32, pub pit_t: f32, pub stops: u32, pub plan: i32, pub next: u32,
+    pub pit: u32, pub pit_t: f32, pub pit_d: f32, pub old: u32, pub worn: f32, pub stops: u32, pub plan: i32, pub next: u32,
     pub wing: bool, pub draft: f32,
 }
 
 pub fn Driver.new(who: u32) -> Driver {
     Driver {
         car: Machine.new(), who, lap: 0, was: 0, dist: 0.0, place: 1, gap: 0.0, lap_t: 0.0, last: 0.0, best: 0.0, done: 0.0, penalty: 0.0,
-        off: 0.0, pace: 1.0, nerve: 0.5, react: 0.2, stuck: 0.0, pit: 0, pit_t: 0.0, stops: 0, plan: 99, next: C_HARD, wing: false, draft: 0.0,
+        off: 0.0, pace: 1.0, nerve: 0.5, react: 0.2, stuck: 0.0, pit: 0, pit_t: 0.0, pit_d: 1.0, old: C_MEDIUM, worn: 0.0, stops: 0, plan: 99, next: C_HARD, wing: false, draft: 0.0,
     }
 }
 
@@ -187,6 +187,9 @@ fn Driver.lane(mut d: Driver, t: Track, dt: f32, seed: f32) -> Pedals {
     if d.pit == 2 && v < 0.6 && absf(box_ - m) < 3.0 {
         d.pit = 3
         d.pit_t = 2.1 + seed * 0.8 + c.damage * 7.0
+        d.pit_d = d.pit_t
+        d.old = c.compound
+        d.worn = c.wear
     }
     if d.pit == 3 {
         d.pit_t -= dt
@@ -201,6 +204,7 @@ fn Driver.lane(mut d: Driver, t: Track, dt: f32, seed: f32) -> Pedals {
         }
         return Pedals { brake: 0.4 }
     }
+    if d.pit == 4 { d.pit_t -= dt }
     if d.pit == 4 && m > 236.0 && m < 900.0 {
         d.pit = 0
         d.off = 0.0

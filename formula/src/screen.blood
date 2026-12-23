@@ -470,17 +470,17 @@ fn Game.draw_grid(mut g: Game, w: f32, h: f32, u: f32) {
     let e = g.clock
     let tall = h > w
     let mx = (if tall { 30.0f32 } else { 56.0f32 }) * u
-    let a = sat(e * 2.0) * sat((GRID_SHOW - e) * 3.0)
+    let a = sat(e * 2.0 - 0.6) * sat((GRID_SHOW - e) * 3.0) * (1.0 - 0.999 * smooth(CUT_2 - 0.4, CUT_2, e) * (1.0 - smooth(CUT_2, CUT_2 + 0.5, e)))
     fade(mut g.r.hud, 0.0, h - 280.0 * u, w, 280.0 * u, INK, 0.0, 0.86 * a, false)
     let y = h - 150.0 * u
-    if e < 3.8 {
+    if e < CUT_2 {
         write(mut g.r.hud, if g.session == S_SEASON { joined(joined("ROUND ", number(g.round + 1)), " OF 5") } else { track_line(g.circuit) }, mx, y - 28.0 * u, 13.0 * u, RED, a, 0.0, 1.0, 0.0)
         fitted(mut g.r.hud, track_name(g.circuit), mx - 2.0 * u, y, 62.0 * u, w - mx * 2.0 - (if tall { 0.0 } else { 260.0 * u }), WHITE, a, 0.20)
         write(mut g.r.hud, joined(number(g.race.laps.to_u32()), " LAPS"), mx, y + 82.0 * u, 13.0 * u, WHITE, a, 0.0, 0.0, 0.0)
         if tall { plan(mut g.r.hud, g.map, mx, 60.0 * u, 260.0 * u, 260.0 * u, 5.0 * u, RED, a) } else { plan(mut g.r.hud, g.map, w - mx - 210.0 * u, h - 262.0 * u, 210.0 * u, 210.0 * u, 5.0 * u, RED, a) }
         return
     }
-    if e < 6.9 {
+    if e < CUT_3 {
         // Front rows.
         write(mut g.r.hud, "STARTING GRID", mx, y - 34.0 * u, 13.0 * u, RED, a, 0.0, 1.0, 0.0)
         for p in 1u32..7 {
@@ -491,7 +491,7 @@ fn Game.draw_grid(mut g: Game, w: f32, h: f32, u: f32) {
                 let row = ((p - 1) % 2).to_f32()
                 let x = mx + col * (if tall { 190.0f32 } else { 250.0f32 }) * u
                 let yy = y + row * 44.0 * u
-                let s = sat(e * 3.0 - 11.4 - p.to_f32() * 0.5)
+                let s = sat((e - CUT_2) * 3.0 - p.to_f32() * 0.5)
                 write(mut g.r.hud, number(p), x + 20.0 * u, yy, 24.0 * u, WHITE, a * s, 0.5, 1.0, 0.0)
                 panel(mut g.r.hud, x + 42.0 * u, yy - 1.0 * u, 4.0 * u, 26.0 * u, team_ink(d.who / 2), a * s, 0.0, 0.0)
                 write(mut g.r.hud, driver_name(d.who), x + 56.0 * u, yy, 12.5 * u, WHITE, a * s, 0.0, 1.0, 0.0)
@@ -506,10 +506,82 @@ fn Game.draw_grid(mut g: Game, w: f32, h: f32, u: f32) {
     write(mut g.r.hud, joined("STARTS P", number(d.place)), mx, y + 74.0 * u, 13.0 * u, WHITE, a, 0.0, 0.0, 0.0)
 }
 
+fn Game.draw_title(mut g: Game, w: f32, h: f32, u: f32) {
+    let tall = h > w
+    let e = g.clock
+    let mx = w * 0.5
+    let a = smooth(1.6, 2.6, e)
+    fade(mut g.r.hud, 0.0, h * 0.56, w, h * 0.44, INK, 0.0, 0.88 * a, false)
+    fade(mut g.r.hud, 0.0, 0.0, w, h * 0.16, INK, 0.60 * a, 0.0, false)
+    let k = (if tall { 62.0f32 } else { 96.0f32 }) * u
+    let y = h - (if tall { 330.0f32 } else { 214.0f32 }) * u
+    if tall {
+        write(mut g.r.hud, "FORMULA", mx, y - 24.0 * u, k, WHITE, a, 0.5, 1.0, 0.20)
+        write(mut g.r.hud, "BLOOD", mx, y + 48.0 * u, k * 1.38, RED, a, 0.5, 1.0, 0.20)
+    } else {
+        let gap = 26.0 * u
+        let wa = wide_of("FORMULA", k, 1.0)
+        let wb = wide_of("BLOOD", k, 1.0)
+        let x = mx - (wa + wb + gap) * 0.5
+        write(mut g.r.hud, "FORMULA", x, y, k, WHITE, a, 0.0, 1.0, 0.20)
+        write(mut g.r.hud, "BLOOD", x + wa + gap, y, k, RED, a, 0.0, 1.0, 0.20)
+    }
+    let b = smooth(2.6, 3.4, e)
+    write(mut g.r.hud, if g.touch { "TAP TO BEGIN" } else { "PRESS ENTER" }, mx, h - 74.0 * u, 15.0 * u, WHITE, b * (0.62 + 0.38 * sinf(g.t * 3.2)), 0.5, 1.0, 0.0)
+}
+
+/// A caption in the corner of a film: who, for whom, and why they are on screen.
+fn Game.caption(mut g: Game, top: str, who: u32, below: str, a: f32, w: f32, h: f32, u: f32) {
+    let mx = (if h > w { 30.0f32 } else { 56.0f32 }) * u
+    let y = h - 150.0 * u
+    fade(mut g.r.hud, 0.0, h - 280.0 * u, w, 280.0 * u, INK, 0.0, 0.84 * a, false)
+    write(mut g.r.hud, top, mx, y - 28.0 * u, 13.0 * u, GOLD, a, 0.0, 1.0, 0.0)
+    write(mut g.r.hud, driver_name(who), mx - 2.0 * u, y, 56.0 * u, WHITE, a, 0.0, 1.0, 0.20)
+    let tw = wide_of(team_name(who / 2), 14.0 * u, 1.0)
+    write(mut g.r.hud, team_name(who / 2), mx, y + 76.0 * u, 14.0 * u, team_ink(who / 2), a, 0.0, 1.0, 0.0)
+    write(mut g.r.hud, below, mx + tw + 18.0 * u, y + 76.0 * u, 14.0 * u, DIM, a, 0.0, 0.0, 0.0)
+}
+fn Game.draw_podium(mut g: Game, w: f32, h: f32, u: f32) {
+    let e = g.clock
+    let last = g.crowning()
+    let first = if last { g.champion() } else { g.third(1) }
+    let a = sat(e * 2.0 - 0.8)
+    if e < POD_1 {
+        g.caption(if last { "WORLD CHAMPION" } else { "WINNER" }, first, joined(track_name(g.circuit), " GRAND PRIX"), a, w, h, u)
+    } else if e < POD_2 {
+        let b = sat((e - POD_1) * 2.0)
+        let mx = (if h > w { 30.0f32 } else { 56.0f32 }) * u
+        fade(mut g.r.hud, 0.0, h - 300.0 * u, w, 300.0 * u, INK, 0.0, 0.86 * b, false)
+        for k in 0u32..3 {
+            let who = if k == 0 { first } else { g.third(k + 1) }
+            let y = h - 178.0 * u + k.to_f32() * 46.0 * u
+            let s = sat((e - POD_1) * 3.0 - k.to_f32() * 0.6)
+            write(mut g.r.hud, number(k + 1), mx + 14.0 * u, y, 32.0 * u, match k { 0 => GOLD, 1 => WHITE, _ => v3(0.90, 0.52, 0.28) }, s, 0.5, 1.0, 0.20)
+            panel(mut g.r.hud, mx + 42.0 * u, y + 2.0 * u, 5.0 * u, 30.0 * u, team_ink(who / 2), s, 0.0, 0.0)
+            write(mut g.r.hud, driver_name(who), mx + 60.0 * u, y, 24.0 * u, WHITE, s, 0.0, 1.0, 0.0)
+            write(mut g.r.hud, team_name(who / 2), mx + 230.0 * u, y + 9.0 * u, 12.0 * u, DIM, s, 0.0, 0.0, 0.0)
+        }
+    } else if e > POD_4 {
+        let me = g.team * 2
+        let line = joined(joined("P", number(g.race.cars[0].place)), joined("   +", joined(number(g.gained), " POINTS")))
+        g.caption(if last && g.standing(me) == 1 { "WORLD CHAMPION" } else if g.session == S_SEASON { joined("STANDINGS  P", number(g.standing(me))) } else { "YOUR RACE" }, me, line, sat((e - POD_4) * 1.5), w, h, u)
+    }
+    if e > 1.0 { write(mut g.r.hud, if g.touch { "TAP TO CONTINUE" } else { "ENTER TO CONTINUE" }, w - 56.0 * u, h - 44.0 * u, 11.0 * u, WHITE, 0.45 + 0.25 * sinf(g.t * 4.0), 1.0, 1.0, 0.0) }
+}
+
 fn Game.draw_result(mut g: Game, w: f32, h: f32, u: f32) {
     let tall = h > w
     let d = g.race.cars[0]
-    let a = sat(g.clock * 1.5)
+    if g.clock < 2.7 {
+        // The flag. Nothing on screen but the place.
+        let q = sat(g.clock * 3.0) * sat((2.7 - g.clock) * 4.0)
+        let mx = w * 0.5
+        fade(mut g.r.hud, 0.0, h * 0.55, w, h * 0.45, INK, 0.0, 0.80 * q, false)
+        for k in 0..24 { for r in 0..2 { if (k + r) % 2 == 0 { panel(mut g.r.hud, mx - 156.0 * u + k.to_f32() * 13.0 * u, h - 214.0 * u + r.to_f32() * 13.0 * u, 13.0 * u, 13.0 * u, WHITE, 0.9 * q, 0.0, 0.0) } } }
+        write(mut g.r.hud, joined("P", number(d.place)), mx, h - 172.0 * u, 104.0 * u, if d.place == 1 { GOLD } else { WHITE }, q, 0.5, 1.0, 0.20)
+        return
+    }
+    let a = sat((g.clock - 2.7) * 1.5)
     let mx = (if tall { 30.0f32 } else { 56.0f32 }) * u
     fade(mut g.r.hud, 0.0, 0.0, if tall { w } else { 640.0 * u }, h, INK, 0.90 * a, if tall { 0.70 * a } else { 0.0 }, !tall)
     let won = d.place == 1
@@ -527,7 +599,7 @@ fn Game.draw_result(mut g: Game, w: f32, h: f32, u: f32) {
         for i in 0..g.race.cars.len() {
             let q = g.race.cars[i]
             if q.place != p { continue }
-            let s = sat(g.clock * 5.0 - p.to_f32() * 0.35) * a
+            let s = sat((g.clock - 2.7) * 5.0 - p.to_f32() * 0.35) * a
             let y = 184.0 * u + (p - 1).to_f32() * rh
             let ww = if tall { w - mx * 2.0 } else { 470.0 * u }
             panel(mut g.r.hud, mx, y, ww, rh - 3.0 * u, if i == 0 { RED } else { INK }, if i == 0 { 0.95 * s } else { 0.66 * s }, 0.0, 0.0)
@@ -541,7 +613,7 @@ fn Game.draw_result(mut g: Game, w: f32, h: f32, u: f32) {
             if pt > 0 { write(mut g.r.hud, number(pt), mx + ww - 14.0 * u, y + 8.0 * u, 12.0 * u, GOLD, s, 1.0, 1.0, 0.0) }
         }
     }
-    if g.clock > 1.2 { write(mut g.r.hud, if g.touch { "TAP TO CONTINUE" } else { "ENTER TO CONTINUE" }, w - mx, h - 44.0 * u, 12.0 * u, WHITE, 0.65 + 0.35 * sinf(g.t * 4.0), 1.0, 1.0, 0.0) }
+    if g.clock > 3.2 { write(mut g.r.hud, if g.touch { "TAP TO CONTINUE" } else { "ENTER TO CONTINUE" }, w - mx, h - 44.0 * u, 12.0 * u, WHITE, 0.65 + 0.35 * sinf(g.t * 4.0), 1.0, 1.0, 0.0) }
 }
 
 pub fn Game.interface(mut g: Game) {
@@ -561,6 +633,8 @@ pub fn Game.interface(mut g: Game) {
         }
         2 => { g.draw_grid(w, h, u) }
         3 => { g.draw_track(w, h, u) }
+        5 => { g.draw_title(w, h, u) }
+        6 => { g.draw_podium(w, h, u) }
         _ => { g.draw_result(w, h, u) }
     }
     if g.paused {

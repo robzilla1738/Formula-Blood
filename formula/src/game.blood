@@ -12,8 +12,6 @@ pub const S_PRIX: u32 = 0
 pub const S_SEASON: u32 = 1
 pub const S_TRIAL: u32 = 2
 
-pub const GRID_SHOW: f32 = 10.0
-
 @derive(Copy)
 pub struct Puff { pub p: V3, pub v: V3, pub c: V3, pub size: f32, pub grow: f32, pub life: f32, pub max: f32, pub a: f32, pub kind: u32, pub fall: f32 }
 
@@ -97,15 +95,17 @@ pub struct Game {
     pub pop_t: f32
     pub hit_t: f32
     pub was_gas: f32
+    /// The lens is on the pit stop.
+    pub boxed: bool
 }
 
 pub fn Game.new(seed: u32, mobile: bool) -> Game {
     Game {
         r: Render.new(mobile), w: World.new(), track: Track.none(), race: Race.none(), stage: 0, cam: Cam { p: v3(0.0, 2.0, 0.0), f: v3(0.0, 0.0, 1.0), up: v3(0.0, 1.0, 0.0), fov: 1.0 },
-        focus: V3 {}, sky: sky_indoor(), look: Look {}, t: 0.0, free: false, auto: false, mode: M_GARAGE, clock: 0.0, rng: Rng { s: seed * 977 + 13 }, touch: mobile, pad: Pad {}, ids: [0.0; 6], stick: 0.0, stick_x: 0.0, turn: 0.0,
+        focus: V3 {}, sky: sky_indoor(), look: Look {}, t: 0.0, free: false, auto: false, mode: M_TITLE, clock: 0.0, rng: Rng { s: seed * 977 + 13 }, touch: mobile, pad: Pad {}, ids: [0.0; 6], stick: 0.0, stick_x: 0.0, turn: 0.0,
         team: 0, circuit: 0, session: S_PRIX, level: 1, assist: 0, built: 99, outlines: [], map: [], round: 0, points: [0; 20], grid_from: 10, best: [0; 5], dirty: false, gained: 0, record: false,
         view: 0, cam_yaw: 0.0, shake: 0.0, tv: 0, tv_t: 0.0, paused: false, puffs: [], skid_at: 0, trace: [], trace_best: [], trace_lap: 0, delta: 0.0, was_place: 0, was_lap: 0, was_lights: 0, was_gear: 0, was_best: 0.0, was_wing: false,
-        said: 0, note: "", note_t: 0.0, note_c: 0, cues: [], pass: [999.0; 20], pop_t: 0.0, hit_t: 0.0, was_gas: 0.0,
+        said: 0, note: "", note_t: 0.0, note_c: 0, cues: [], pass: [999.0; 20], pop_t: 0.0, hit_t: 0.0, was_gas: 0.0, boxed: false,
     }
 }
 
@@ -324,6 +324,15 @@ pub fn Game.to_garage(mut g: Game) {
     if g.session == S_SEASON { g.circuit = g.round % 5 }
 }
 
+/// Cuts to the ceremony.
+pub fn Game.to_podium(mut g: Game) {
+    g.mode = M_PODIUM
+    g.clock = 0.0
+    g.puffs.clear()
+    g.r.skids.clear()
+    g.r.cut = true
+}
+
 /// A line from the engineer; `c` picks its colour.
 pub fn Game.say(mut g: Game, s: str, c: u32) {
     g.note = s.clone()
@@ -368,6 +377,20 @@ pub fn Game.standing(g: Game, who: u32) -> u32 {
 pub fn Game.update(mut g: Game, dt: f32) {
     g.clock += dt
     g.note_t = fmax(g.note_t - dt, 0.0)
+    if g.mode == M_TITLE {
+        if g.clock > 0.8 && (g.pad.ok || g.pad.back || g.pad.tx >= 0.0) {
+            g.to_garage()
+            g.cue(CL_OK, 1, 0.9, 0.0)
+        }
+        return
+    }
+    if g.mode == M_PODIUM {
+        if g.clock > 1.0 && (g.pad.ok || g.pad.back || g.pad.tx >= 0.0) || g.clock > POD_END + 6.0 {
+            g.cue(CL_OK, 1, 0.8, 0.0)
+            g.to_garage()
+        }
+        return
+    }
     if g.mode == M_GARAGE {
         g.menu()
         return
@@ -407,15 +430,17 @@ pub fn Game.update(mut g: Game, dt: f32) {
         return
     }
     if g.mode == M_DONE {
-        g.race.step(g.track, Pedals {}, true, dt)
-        g.effects(dt)
+        // The line itself, slowed down.
+        let slow = if g.clock < 2.4 { dt * 0.34 } else { dt }
+        g.race.step(g.track, Pedals {}, true, slow)
+        g.effects(slow)
         let all = true
         for d in g.race.cars { if d.done <= 0.0 { all = false } }
         if all || g.clock > 9.0 { g.settle() }
-        if g.clock > 1.2 && (g.pad.ok || g.pad.back || g.pad.tx >= 0.0) {
+        if g.clock > 3.0 && (g.pad.ok || g.pad.back || g.pad.tx >= 0.0) {
             g.settle()
             g.cue(CL_OK, 1, 0.8, 0.0)
-            g.to_garage()
+            if g.race.solo { g.to_garage() } else { g.to_podium() }
         }
         return
     }
@@ -694,6 +719,10 @@ pub fn Machine.frame_at(c: Machine, ahead: f32) -> M4 {
 pub fn Game.camera(mut g: Game, dt: f32) {
     if g.free { return }
     let up = v3(0.0, 1.0, 0.0)
+    if g.mode == M_TITLE { g.title_camera() }
+    if g.mode == M_GRID { g.arrival_camera(dt) }
+    if g.mode == M_PODIUM { g.podium_camera(dt) }
+    if g.mode == M_TITLE || g.mode == M_GRID || g.mode == M_PODIUM { return }
     if g.mode == M_GARAGE || g.mode == M_LOAD {
         let a = -1.62 + sinf(g.t * 0.10) * 0.34
         let wide = g.r.w > g.r.h
@@ -720,44 +749,30 @@ pub fn Game.camera(mut g: Game, dt: f32) {
     let speed = c.speed()
     g.focus = me
     g.look = Look { speed: if g.mode == M_RACE && !g.paused { speed } else { 0.0 }, fade: 0.0, grey: 0.0, hurt: 0.0 }
-    if g.mode == M_GRID {
-        let e = g.clock
-        let line = g.track.at(0)
-        let d0 = g.track.d[0]
-        let n0 = g.track.n[0]
-        let sg: f32 = if g.track.pit == 0 { -1.0 } else { 1.0 }
-        if e < 3.8 {
-            // From the sky down to the straight.
-            let k = smooth(0.0, 3.8, e)
-            let p = line.mad(d0, -230.0 + k * 90.0).mad(n0, sg * (70.0 - k * 34.0)).add(v3(0.0, 88.0 - k * 58.0, 0.0))
-            let at = line.mad(d0, -10.0 + k * 20.0).add(v3(0.0, 4.0, 0.0))
-            g.cam = Cam { p, f: at.sub(p).norm(), up, fov: 0.95 }
-        } else if e < 6.9 {
-            // Along the front rows, at wheel height.
-            let k = (e - 3.8) / 3.1
-            let p = line.mad(d0, 2.5 - k * 11.0).mad(n0, sg * 0.4).add(v3(0.0, 0.55 + k * 0.5, 0.0))
-            let at = line.mad(d0, -34.0).add(v3(0.0, 0.9, 0.0))
-            g.cam = Cam { p, f: at.sub(p).norm(), up, fov: 0.62 }
-            g.look.focus = 9.0
-            g.look.lens = 1.6
-        } else {
-            let k = (e - 6.9) / 3.1
-            let p = me.mad(f, 4.4 - k * 2.4).mad(l, sg * -2.5).add(v3(0.0, 0.62 + k * 0.45, 0.0))
-            let at = me.mad(f, 0.7).add(v3(0.0, 0.55, 0.0))
-            g.cam = Cam { p, f: at.sub(p).norm(), up, fov: 0.74 }
-            g.look.focus = 3.4
-            g.look.lens = 2.6
-        }
-        g.focus = if e < 3.8 { line } else { me }
-        let cut = if e < 3.8 { e } else if e < 6.9 { e - 3.8 } else { e - 6.9 }
-        if cut < dt * 1.5 { g.r.cut = true }
-        g.look.fade = sat(1.0 - cut * 3.4) + sat((e - GRID_SHOW + 0.3) * 4.0)
-        g.cam_yaw = c.yaw
-        return
-    }
     if g.mode == M_DONE || g.view == 9 {
         g.television(dt, me, c)
         return
+    }
+    if g.race.cars[0].pit == 3 && g.view == 0 {
+        // The stop, from the pit wall side.
+        let d = g.race.cars[0]
+        let k = 1.0 - d.pit_t / fmax(d.pit_d, 0.1)
+        let side: f32 = if g.track.pit == 0 { -1.0 } else { 1.0 }
+        let e = ease(k)
+        let p = me.mad(f, mix(5.6, 4.6, e)).mad(l, side * mix(3.9, 3.3, e)).add(v3(0.0, mix(1.25, 1.75, e), 0.0)).add(drift(g.t, 0.02))
+        let at = me.mad(f, mix(0.5, 0.2, e)).add(v3(0.0, 0.55, 0.0))
+        if !g.boxed { g.r.cut = true }
+        g.boxed = true
+        g.lens(p, at, 0.80)
+        g.look.focus = at.sub(p).length()
+        g.look.lens = 0.8
+        g.look.speed = 0.0
+        g.cam_yaw = c.yaw
+        return
+    }
+    if g.boxed {
+        g.boxed = false
+        g.r.cut = true
     }
     let tall = g.r.h > g.r.w
     let quick = smooth(15.0, 92.0, speed)
@@ -831,22 +846,16 @@ fn Game.television(mut g: Game, dt: f32, me: V3, c: Machine) {
 
 /// Hands the renderer this frame's cars, lights and road.
 pub fn Game.stage_scene(mut g: Game) {
-    if g.mode == M_GARAGE || g.mode == M_LOAD {
-        for q in 0..2 {
-            let p = SPOT.add(if q == 0 { v3(0.0, 0.0, 0.0) } else { v3(6.2, 0.0, 5.4) })
-            let turned: f32 = if q == 0 { 0.62 } else { -0.95 }
-            let who = g.team * 2 + q.to_u32()
-            g.r.cars.push(CarDraw {
-                m: M4.yaw(p, turned), team: g.team, number: car_number(who), damage: 0.0, flags: 1, seed: who.to_f32() + 1.0, steer: if q == 0 { 0.20 } else { 0.0 }, roll_a: [0.7; 4], rate: [0.0; 4], sus: [0.0; 4],
-                compound: C_SOFT, wear: 0.0, flap: 0.0, gear: 0, speed: 0.0, rpm: 0.3, inside: false,
-            })
-        }
-        g.r.dyns.push(Dyn { p: SPOT.add(v3(-3.6, 3.9, -5.2)), r: 15.0, d: v3(0.0, 1.0, 0.0), cone: -3.0, c: v3(1.0, 0.90, 0.78).scale(22.0) })
-        g.r.dyns.push(Dyn { p: SPOT.add(v3(-4.0, 3.9, 5.6)), r: 15.0, d: v3(0.0, 1.0, 0.0), cone: -3.0, c: v3(0.72, 0.86, 1.0).scale(20.0) })
-        g.r.dyns.push(Dyn { p: SPOT.add(v3(9.0, 0.5, -3.0)), r: 9.0, d: v3(0.0, 1.0, 0.0), cone: -3.0, c: v3(1.0, 0.14, 0.05).scale(11.0) })
-        g.r.dyns.push(Dyn { p: SPOT.add(v3(9.0, 0.5, 3.5)), r: 9.0, d: v3(0.0, 1.0, 0.0), cone: -3.0, c: v3(1.0, 0.14, 0.05).scale(11.0) })
+    if g.mode == M_GARAGE || g.mode == M_LOAD || g.mode == M_TITLE {
+        g.garage_scene()
         return
     }
+    if g.mode == M_PODIUM {
+        g.podium_scene()
+        return
+    }
+    if g.mode == M_GRID { g.grid_scene() }
+    g.pit_people()
     let ahead = if g.race.t < 0.0 { 0.0 } else { g.race.accum }
     for i in 0..g.race.cars.len() {
         let d = g.race.cars[i]
@@ -860,8 +869,13 @@ pub fn Game.stage_scene(mut g: Game) {
         let flags: u32 = 0
         if g.sky.rain > 0.1 || g.sky.wet > 0.7 || c.boosting && fract(g.t * 6.0) < 0.5 || d.pit > 1 { flags = 1 }
         if c.gas < 0.1 && c.rpm > 0.7 || c.shift > 0.0 { flags = flags | 2 }
+        let m = c.frame_at(ahead)
+        let stop = stop_at(if d.pit == 3 { 1.0 - d.pit_t / fmax(d.pit_d, 0.1) } else { 9.0 }, c.damage)
+        m.m[13] += stop.lift
+        let shoes = if d.pit == 3 && stop.fresh { d.next } else { c.compound }
         g.r.cars.push(CarDraw {
-            m: c.frame_at(ahead), team: d.who / 2, number: car_number(d.who), damage: c.damage, flags, seed: d.who.to_f32() + 1.0, steer: c.steer, roll_a: c.roll_a, rate: c.turn, sus, compound: c.compound, wear: c.wear, flap: c.flap,
+            lift: stop.lift, off: stop.off,
+            m, team: d.who / 2, number: car_number(d.who), damage: c.damage, flags, seed: d.who.to_f32() + 1.0, steer: c.steer, roll_a: c.roll_a, rate: c.turn, sus, compound: shoes, wear: if d.pit == 3 && stop.fresh { 0.0 } else { c.wear }, flap: c.flap,
             gear: c.gear + 1, speed: absf(c.speed()), rpm: c.rpm, inside: i == 0 && g.view > 0,
         })
         if g.sky.night > 0.4 && i < 5 && c.shift > 0.02 && c.gas < 0.3 && c.p.sub(g.cam.p).len2() < 2500.0 { g.r.dyns.push(Dyn { p: c.p.mad(c.fwd(), -2.9).add(v3(0.0, 0.5, 0.0)), r: 6.0, d: v3(0.0, 1.0, 0.0), cone: -2.0, c: v3(1.0, 0.45, 0.12).scale(8.0) }) }

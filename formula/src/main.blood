@@ -29,12 +29,14 @@ fn Game.load(mut g: Game) {
         let p = Mesh.new()
         g.r.props = build_props(mut p, g.r.mobile)
         g.r.room = build_showroom(mut p, SPOT)
+        g.r.gears = build_gear(mut p, g.r.mobile)
         g.r.g.buffer_u32(3, 0, p.v)
         g.r.g.buffer_u32(4, 1, p.i)
         g.r.g.vao(2, 3, 4, 32, MESH_ATTRS)
     } else if s == N_LAYERS + 2 {
         let m = Mesh.new()
         g.r.cm = build_formula(mut m, g.r.mobile)
+        g.r.folk = build_people(mut m, g.r.mobile)
         g.r.g.buffer_u32(5, 0, m.v)
         g.r.g.buffer_u32(6, 1, m.i)
         g.r.g.vao(3, 5, 6, 32, MESH_ATTRS)
@@ -68,6 +70,9 @@ pub fn vm_step(h: u64, input: [f32]) -> u32 {
     g.r.cast_far.clear()
     g.r.mirror.clear()
     g.r.cars.clear()
+    g.r.people.clear()
+    g.r.gear.clear()
+    g.r.spare.clear()
     g.r.dyns.clear()
     g.r.sprites.clear()
     g.r.hud.clear()
@@ -123,7 +128,7 @@ pub fn vm_restore(h: u64, a: [u32]) {
 
 /// Test hook. 0: free camera (metres round the lap, sideways, up, turn, pitch, lens). 1: build a circuit and stand on it.
 /// 2: start (circuit, session, autopilot, camera, seconds to run unseen, assists). 3: run on (seconds). 4: menu (team, circuit, session, round).
-/// 5: camera. 6: place the player (metres, speed).
+/// 5: camera. 6: place the player (metres, speed). 7: film (mode, clock, team). 8: call the player in (compound).
 @export("vm_debug")
 pub fn vm_debug(h: u64, a: [f32]) {
     let .Some(g) = std.hot.try_box_take<Game>(h) else { return }
@@ -166,6 +171,20 @@ pub fn vm_debug(h: u64, a: [f32]) {
     } else if code == 5 { g.view = a[1].to_u32() } else if code == 6 {
         let i = (a[1] / g.track.ds).to_u64() % g.track.p.len()
         g.race.cars[0].car.place_on(g.track, i, a[2])
+    } else if code == 7 {
+        // Any film at any moment.
+        if a[1] < 4.5 && a[1] > 1.5 && g.race.cars.len() == 0 { return }
+        g.free = false
+        g.mode = a[1].to_u32()
+        g.clock = a[2]
+        g.r.cut = true
+        g.team = a[3].to_u32()
+        if g.mode == M_TITLE { g.sky = sky_indoor() }
+        if g.mode == M_PODIUM { g.race.order(g.track) }
+    } else if code == 8 {
+        // Send the player to the pits, now.
+        g.race.cars[0].pit = 1
+        g.race.cars[0].next = a[1].to_u32()
     }
 }
 /// Runs the clock without drawing.

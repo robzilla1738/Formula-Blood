@@ -69,11 +69,6 @@ pub fn build_showroom(mut m: Mesh, at: V3) -> Range {
     m.set(mat4b(M_GLOW, 120, 0, 0), rgba(1.0, 0.17, 0.08, 1.0))
     m.aabb(v3(x1 - 0.15, 0.06, z0), v3(x1 - 0.11, 0.09, z1), ALL)
     m.aabb(v3(x1 - 0.15, 3.80, z0), v3(x1 - 0.11, 3.83, z1), ALL)
-    // The name in the light.
-    let k: f32 = 0.82
-    let w = text_width("FORMULA BLOOD") * k / 6.0
-    m.set(mat4b(M_TEXT, 105, 0, 0), rgba(1.0, 0.30, 0.16, 1.0))
-    m.text("FORMULA BLOOD", v3(x1 - 0.17, 2.45, at.z - w * 0.5 - 3.1), v3(0.0, 0.0, 1.0), v3(0.0, 1.0, 0.0), k)
     // The wall behind the camera: a roller door.
     m.tex(L_METAL, 8, rgba(0.16, 0.165, 0.175, 1.0))
     for q in 0..42 {

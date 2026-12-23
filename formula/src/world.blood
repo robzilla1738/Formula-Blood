@@ -60,12 +60,14 @@ pub struct World {
     pub fenced: [Vec<bool>; 2]
     pub coast: Vec<f32>
     pub tv: Vec<V3>
+    /// Landmarks worth a look on the way in.
+    pub sights: Vec<V3>
 }
 
 pub fn World.new() -> World {
     World {
         mesh: Mesh.new(), chunks: [], props: [], plots: [], lights: [], rng: Rng { s: 1 }, mark: 0, land: [], near: [], gn: 0, gc: 12.0, gx: 0.0, gz: 0.0,
-        taken: [], roofs: [], fenced: [[], []], coast: [], tv: [],
+        taken: [], roofs: [], fenced: [[], []], coast: [], tv: [], sights: [],
     }
 }
 
