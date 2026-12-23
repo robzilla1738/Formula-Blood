@@ -4,7 +4,7 @@ namespace formula
 @export("vm_open")
 pub fn vm_open(seed: u32, mobile: u32) -> u64 { std.hot.box_new<Game>(Game.new(seed, mobile != 0)) }
 
-const READY: u32 = N_LAYERS + 3
+const READY: u32 = 3
 
 fn Game.load(mut g: Game) {
     let s = g.stage
@@ -14,18 +14,9 @@ fn Game.load(mut g: Game) {
         g.r.fixed_targets()
         g.r.g.texture(TX_ALB, T_ARRAY, F_SRGB8, size, size, N_LAYERS, 0, S_LINEAR | S_MIPS | S_REPEAT)
         g.r.g.texture(TX_DET, T_ARRAY, F_RGBA8, size, size, N_LAYERS, 0, S_LINEAR | S_MIPS | S_REPEAT)
-        build_font(mut g.r.g, TX_FONT)
-        build_type(mut g.r.g, TX_TYPE, if g.r.mobile { 768 } else { 1024 })
-        build_marks(mut g.r.g, TX_MARK, if g.r.mobile { 512 } else { 1024 })
         upload_open(mut g.r.g, TX_GRID, TX_GDIR)
         for k in 0..N_TRACKS { g.outlines.push(outline(k)) }
-    } else if s <= N_LAYERS {
-        build_layer(mut g.r.g, TX_ALB, TX_DET, s - 1, size)
-        if s == N_LAYERS {
-            g.r.g.mips(TX_ALB)
-            g.r.g.mips(TX_DET)
-        }
-    } else if s == N_LAYERS + 1 {
+    } else if s == 1 {
         let p = Mesh.new()
         g.r.props = build_props(mut p, g.r.mobile)
         g.r.room = build_showroom(mut p, SPOT)
@@ -33,7 +24,7 @@ fn Game.load(mut g: Game) {
         g.r.g.buffer_u32(3, 0, p.v)
         g.r.g.buffer_u32(4, 1, p.i)
         g.r.g.vao(2, 3, 4, 32, MESH_ATTRS)
-    } else if s == N_LAYERS + 2 {
+    } else if s == 2 {
         let m = Mesh.new()
         g.r.cm = build_formula(mut m, g.r.mobile)
         g.r.folk = build_people(mut m, g.r.mobile)
@@ -47,6 +38,30 @@ fn Game.load(mut g: Game) {
     }
     g.stage += 1
 }
+
+/// Pictures drawn at start-up: every surface, the two typefaces and the marks. None depends on another, so the page
+/// can have several copies of this module draw them side by side.
+@export("vm_jobs")
+pub fn vm_jobs() -> u32 { N_LAYERS + 3 }
+
+/// Draws picture `k` as GPU commands. One past the last finishes the set once all of them are in place.
+@export("vm_job")
+pub fn vm_job(k: u32, mobile: u32, mut out: [u32]) -> u32 {
+    let g = Gfx { c: [] }
+    let m = mobile != 0
+    if k < N_LAYERS { build_layer(mut g, TX_ALB, TX_DET, k, if m { 256 } else { 512 }) } else if k == N_LAYERS { build_font(mut g, TX_FONT) } else if k == N_LAYERS + 1 { build_type(mut g, TX_TYPE, if m { 768 } else { 1024 }) } else if k == N_LAYERS + 2 { build_marks(mut g, TX_MARK, if m { 512 } else { 1024 }) } else {
+        g.mips(TX_ALB)
+        g.mips(TX_DET)
+    }
+    let n = g.c.len()
+    if n > out.len() { return 0 }
+    for i in 0..n { out[i] = g.c[i] }
+    n.to_u32()
+}
+
+/// Whether the opening scene draws with program `id`. The outdoors can finish compiling behind the title.
+@export("vm_needs")
+pub fn vm_needs(id: u32) -> u32 { if id == PR_WORLD || id == PR_PROP || id == PR_CLOUD || id == PR_RAIN { 0 } else { 1 } }
 
 @export("vm_step")
 pub fn vm_step(h: u64, input: [f32]) -> u32 {

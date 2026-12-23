@@ -1,17 +1,39 @@
 // The whole browser side of FORMULA BLOOD. It holds no game logic: it forwards input to the Blood module,
 // replays the GPU command words Blood writes, and hands Blood's samples to the speakers.
 (async () => {
-  const canvas = document.getElementById('c');
+  const canvas = document.getElementById('c'), cover = document.getElementById('msg'), say = document.getElementById('say');
+  const v = '?' + (document.currentScript.src.split('?')[1] || ''), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Start again by itself after a fault, but never in a circle: a third fault within a minute waits for a tap.
+  const again = (why) => {
+    console.warn('restarting:', why); let past = [];
+    try { past = JSON.parse(sessionStorage.getItem('restarts') || '[]').filter((t) => Date.now() - t < 60000); sessionStorage.setItem('restarts', JSON.stringify([...past, Date.now()])); } catch { past = [0, 0]; }
+    if (past.length < 2) location.reload(); else ask('Something went wrong. Tap to start again.');
+  };
+  const ask = (m) => { if (!cover.isConnected) document.body.append(cover); cover.style.opacity = 1; say.textContent = m; cover.onclick = () => location.reload(); };
+  // Any download gets three tries, and a stalled one is dropped rather than waited for.
+  const get = async (f, ms = 15000) => {
+    for (let k = 0; ; k++) {
+      const stop = new AbortController(), t = setTimeout(() => stop.abort(), ms * (k + 1));
+      try { const r = await fetch(f + v, { signal: stop.signal }); if (!r.ok) throw Error(f + ' ' + r.status); return await r.arrayBuffer(); }
+      catch (err) { if (k === 2) throw err; await wait(300 * (k + 1)); } finally { clearTimeout(t); }
+    }
+  };
+  const download = get('formula.wasm'); download.catch(() => {});
+  let done = 0; const step = (n) => { done += n; document.querySelector('#bar i').style.transform = `scaleX(${Math.min(1, 0.04 + done * 0.96)})`; };
+  const slow = setTimeout(() => ask('Still loading. Tap to try again.'), 40000);
+  canvas.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); if (document.hidden) document.addEventListener('visibilitychange', () => again('graphics lost'), { once: true }); else again('graphics lost'); });
+  try {
   const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: !!window.VM_KEEP });
-  const fail = (m) => { document.getElementById('msg').textContent = m; throw Error(m); };
+  const fail = (m) => { ask(m); throw Object.assign(Error(m), { told: true }); };
   if (!gl) fail('This game needs WebGL2, which this browser does not offer.');
   const hdr = gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float');
   if (!hdr) fail('This device cannot render HDR targets.');
   gl.getExtension('OES_texture_float_linear');
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
 
-  const bytes = await window.VM_WASM();
-  const module = await WebAssembly.compile(bytes);
+  const parallel = gl.getExtension('KHR_parallel_shader_compile');
+
+  const bytes = await download, module = await WebAssembly.compile(bytes); step(0.15);
   const e = (await WebAssembly.instantiate(module, {})).exports;
   if (e.__wasm_call_ctors) e.__wasm_call_ctors();
   const q = new URLSearchParams(location.search);
@@ -63,7 +85,7 @@
     }
     gl.useProgram(p.o);
     for (const [i, n] of ['Frame', 'View'].entries()) { const b = gl.getUniformBlockIndex(p.o, n); if (b !== gl.INVALID_INDEX) gl.uniformBlockBinding(p.o, b, i); }
-    for (let i = 0; i < 16; i++) { const l = gl.getUniformLocation(p.o, 's' + i); if (l) gl.uniform1i(l, i); }
+    for (let i = 0; i < 17; i++) { const l = gl.getUniformLocation(p.o, 's' + i); if (l) gl.uniform1i(l, i); }
     p.d = gl.getUniformLocation(p.o, 'D');
   };
   const flush = () => { if (cur && cur.d && dHi > 0) { gl.uniform4fv(cur.d, dArr, 0, 32); dHi = 0; } };
@@ -80,7 +102,7 @@
         case 2: {
           const [id, k, fm, W, H, D, lv, fl] = w.subarray(i, i += 8), t = kind[k];
           if (T[id]) gl.deleteTexture(T[id]);
-          T[id] = gl.createTexture(); TK[id] = t; TF[id] = fmts[fm]; gl.bindTexture(t, T[id]);
+          T[id] = gl.createTexture(); TK[id] = t; TF[id] = fmts[fm]; gl.activeTexture(gl.TEXTURE17); gl.bindTexture(t, T[id]);
           const levels = lv || (Math.log2(Math.max(W, H)) | 0) + 1;
           if (k === 1 || k === 2) gl.texStorage3D(t, levels, fmts[fm][0], W, H, D); else gl.texStorage2D(t, levels, fmts[fm][0], W, H);
           gl.texParameteri(t, gl.TEXTURE_MAG_FILTER, fl & 1 ? gl.LINEAR : gl.NEAREST);
@@ -93,11 +115,11 @@
         case 3: {
           const [id, W, H, z, D, c] = w.subarray(i, i += 6), F = TF[id], t = TK[id];
           const src = F[2] === gl.FLOAT ? f.subarray(i, i + c) : new Uint8Array(w.buffer, w.byteOffset + i * 4, c * 4); i += c;
-          gl.bindTexture(t, T[id]);
+          gl.activeTexture(gl.TEXTURE17); gl.bindTexture(t, T[id]);
           if (t === gl.TEXTURE_2D) gl.texSubImage2D(t, 0, 0, z, W, H, F[1], F[2], src); else gl.texSubImage3D(t, 0, 0, 0, z, W, H, D, F[1], F[2], src);
           break;
         }
-        case 4: { const id = w[i++]; gl.bindTexture(TK[id], T[id]); gl.generateMipmap(TK[id]); break; }
+        case 4: { const id = w[i++]; gl.activeTexture(gl.TEXTURE17); gl.bindTexture(TK[id], T[id]); gl.generateMipmap(TK[id]); break; }
         case 5: {
           const [id, c, l, d, dl, ms, W, H] = w.subarray(i, i += 8);
           if (FB[id]) { gl.deleteFramebuffer(FB[id].o); for (const r of FB[id].r) gl.deleteRenderbuffer(r); }
@@ -153,20 +175,23 @@
   let st = -1;
 
   // ── sound: a second copy of the Blood module mixes on the audio thread ──
-  // Recordings are fetched up front and decoded on the first press, which is when browsers allow sound.
+  // Recordings are fetched early and decoded on the first press, which is when browsers allow sound.
   let audio = null;
-  const quiet = q.has('mute'), get = async (f) => { const r = await fetch(f); if (!r.ok) throw Error(f + ' ' + r.status); return r.arrayBuffer(); };
-  const index = quiet ? null : get('audio/index.json').then((b) => JSON.parse(new TextDecoder().decode(b)));
-  // All the clips arrive as one file, cut up by the sizes in the index.
-  const files = index && Promise.all([index, get('audio/clips.bin')]).then(([x, b]) => { let at = 0; return x.sizes.map((n) => b.slice(at, at += n)); });
-  if (files) files.catch(() => {});
+  const quiet = q.has('mute');
+  // All the clips arrive as one file, cut up by the sizes in the index. They wait until the picture is up.
+  let index = null, files = null;
+  const fetchSound = () => {
+    if (index || quiet) return;
+    index = get('audio/index.json').then((b) => JSON.parse(new TextDecoder().decode(b)));
+    files = Promise.all([index, get('audio/clips.bin', 60000)]).then(([x, b]) => { let at = 0; return x.sizes.map((n) => b.slice(at, at += n)); }); files.catch(() => {});
+  };
   async function startAudio() {
-    if (audio || quiet) return; audio = { state: 'starting' };
+    if (audio || quiet) return; audio = { state: 'starting' }; fetchSound();
     try {
       const ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' }); audio.ctx = ctx; ctx.resume();
       const opt = { outputChannelCount: [2], numberOfInputs: 0, processorOptions: { bytes: bytes.slice(0) } };
       let post, node;
-      for (const src of ['mixer.js', null]) {
+      for (const src of ['mixer.js' + v, null]) {
         if (node || !ctx.audioWorklet) break;
         try {
           await ctx.audioWorklet.addModule(src || URL.createObjectURL(new Blob([await get('mixer.js')], { type: 'text/javascript' })));
@@ -196,7 +221,7 @@
     a.low.frequency.setTargetAtTime(cut, now, 0.12);
     if (song && !a.track[song]) {
       const t = a.track[song] = { gain: a.ctx.createGain() }; t.gain.gain.value = 0; t.gain.connect(a.low);
-      get(`audio/music_${a.songs[song - 1]}.mp3`).then((b) => {
+      get(`audio/music_${a.songs[song - 1]}.mp3`, 60000).then((b) => {
         t.el = new Audio(URL.createObjectURL(new Blob([b], { type: 'audio/mpeg' }))); t.el.loop = true;
         a.ctx.createMediaElementSource(t.el).connect(t.gain); if (a.on === song) t.el.play().catch(() => {});
       }).catch((err) => console.warn('music:', err.message));
@@ -233,7 +258,7 @@
     const a = new Float32Array(e.memory.buffer, inPtr, N_IN); a.fill(0);
     a[0] = dt; a[1] = canvas.width; a[2] = canvas.height; a[3] = mdx; a[4] = mdy; a[5] = buttons; a[6] = wheel; a[7] = touch ? 1 : 0; mdx = mdy = wheel = 0;
     CODES.forEach((c, k) => { a[8 + k] = pressed.has(c) ? 2 : keys.has(c) ? 1 : 0; }); pressed.clear();
-    const pad = navigator.getGamepads && [...navigator.getGamepads()].find(Boolean);
+    let pad = null; try { pad = [...navigator.getGamepads()].find(Boolean); } catch {}
     if (pad) { a[30] = pad.axes[0]; a[31] = pad.axes[1]; a[32] = pad.axes[2]; a[33] = pad.axes[3]; a[34] = pad.buttons[7]?.value || 0; a[35] = pad.buttons[6]?.value || 0; let m = 0; pad.buttons.forEach((b, k) => { if (b.pressed) m |= 1 << k; }); a[36] = m; }
     let k = 40; for (const t of touches.values()) { if (k > 57) break; a[k++] = t[2] + 1; a[k++] = t[0]; a[k++] = t[1]; } for (const id of ended) touches.delete(id); ended.clear();
     let n = e.vm_step(h, inPtr, N_IN) >>> 0;
@@ -244,11 +269,52 @@
     if (audio && audio.track) { e.vm_sound(h, sndPtr, 96); const m = new Float32Array(e.memory.buffer, sndPtr, 96).slice(); audio.post(m); music(m[40], m[41], m[42]); }
   }
   window.vm = { e, h, frame, keys, pressed, touches, gl, canvas, audio: () => audio };
-  document.getElementById('msg').remove();
-  if (window.VM_KEEP) { window.vmReady = true; return; }
+
+  // ── start-up: models here, pictures in workers, shaders on the driver's own threads, all at the same time ──
+  const jobs = e.vm_jobs() >>> 0, room = 24 << 20, made = new Set();
+  const place = (k, w) => { if (made.has(k)) return; made.add(k); run(w, new Float32Array(w.buffer, w.byteOffset, w.length), w.length); step(0.35 / jobs); };
+  const draw = (k) => { const p = e.blood_alloc(room, 16) >>> 0, n = e.vm_job(k, touch ? 1 : 0, p, room >> 2) >>> 0, w = new Uint32Array(e.memory.buffer, p, n).slice(); e.blood_free(p, room); return w; };
+  const code = `onmessage=async({data:{m,t,k}})=>{if(m){self.e=(await WebAssembly.instantiate(m,{})).exports;e.__wasm_call_ctors&&e.__wasm_call_ctors();self.t=t;self.p=e.blood_alloc(${room},16)>>>0;postMessage({});return}
+    const n=e.vm_job(k,self.t,p,${room >> 2})>>>0,w=new Uint32Array(e.memory.buffer,p,n).slice();postMessage({k,w},[w.buffer])}`;
+  const early = []; let canPlace = false, next = 0, heard = performance.now(); const crew = [];
+  const order = [...Array(jobs).keys()].reverse();
+  try {
+    const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+    for (let i = Math.min(touch ? 2 : 4, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)); i--;) {
+      const c = new Worker(url); crew.push(c); c.postMessage({ m: module, t: touch ? 1 : 0 });
+      c.onmessage = ({ data: { k, w } }) => { heard = performance.now(); if (w) canPlace ? place(k, w) : early.push([k, w]); if (next < jobs) c.postMessage({ k: order[next++] }); else c.idle = true; };
+      c.onerror = (ev) => { ev.preventDefault(); c.terminate(); };
+    }
+  } catch (err) { console.warn('no workers:', err.message); }
+  frame(0.016); step(0.05); canPlace = true; await wait(0);
+  for (let i = 0; i < 2; i++) { frame(0.016); step(0.05); await wait(0); }
+  for (const [k, w] of early) place(k, w);
+  while (made.size < jobs) {
+    // Workers missing or silent: draw what is left here, so the game always starts.
+    if (!crew.length || performance.now() - heard > 4000) { for (const k of order) if (!made.has(k)) { place(k, draw(k)); await wait(0); } } else await wait(8);
+  }
+  for (const c of crew) c.terminate();
+  { const w = draw(jobs); run(w, new Float32Array(w.buffer), w.length); }
+  const first = P.filter((p) => p && e.vm_needs(p.id)); let left = first.slice();
+  while (left.length) {
+    const was = left.length;
+    if (parallel) left = left.filter((p) => !gl.getProgramParameter(p.o, parallel.COMPLETION_STATUS_KHR)); else check(left.pop());
+    step(0.35 * (was - left.length) / first.length); if (left.length) await wait(parallel ? 12 : 0);
+  }
+  for (const p of first) if (!p.ok) check(p);
+  while (!innerWidth || !innerHeight) await wait(50);
+  clearTimeout(slow); cover.onclick = null;
+  if (window.VM_KEEP) { cover.remove(); window.vmReady = true; return; }
+  let shown = 0, fence = null; last = performance.now();
   (function loop(now) {
     if (trapped) return; requestAnimationFrame(loop);
+    if (fence) { if (gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED) { last = now; return; } fence = null; reveal(); }
     const dt = Math.min(0.1, Math.max(0.001, (now - last) / 1000)) || 0.016; last = now;
-    try { frame(dt); } catch (err) { trapped = true; console.error(err); throw err; }
+    try { frame(dt); } catch (err) { trapped = true; console.error(err); if (!gl.isContextLost() && !err.told) again(err.message); return; }
+    // The curtain goes up once the graphics card has really finished a picture, never on black.
+    if (++shown === 2) { step(1); fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); }
   })(last);
+  function reveal() { cover.style.opacity = 0; cover.style.pointerEvents = 'none'; performance.mark('playing'); fetchSound(); setTimeout(() => { if (!trapped) cover.remove(); cover.style.pointerEvents = ''; }, 500); }
+  } catch (err) { clearTimeout(slow); if (!err.told && !gl_lost()) again(err.message); throw err; }
+  function gl_lost() { const g = canvas.getContext('webgl2'); return g && g.isContextLost(); }
 })();

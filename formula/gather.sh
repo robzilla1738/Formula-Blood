@@ -13,3 +13,6 @@ for name in $(tr -d ' "\n' < audio/out/index.json | sed 's/.*clips:\[\([^]]*\)\]
   sizes="$sizes,$(wc -c < "audio/out/$name.mp3" | tr -d ' ')"
 done
 sed "s/}[[:space:]]*\$/, \"sizes\": [${sizes#,}]}/" audio/out/index.json > dist/audio/index.json
+# Names carry a fingerprint of the build, so browsers keep files for good and never mix two versions.
+v=$(cat release/formula.wasm web/*.js web/index.html dist/audio/index.json dist/audio/clips.bin | cksum | cut -d' ' -f1)
+sed "s/{v}/$v/g" web/index.html > dist/index.html

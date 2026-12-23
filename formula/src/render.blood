@@ -22,11 +22,12 @@ const TX_HIST: u32 = 23
 const TX_TYPE: u32 = 25
 pub const TX_MARK: u32 = 27
 pub const TX_SKY: u32 = 26
+const TX_NOISE: u32 = 28
 const TX_NOCUBE: u32 = 30
 const TX_NO2D: u32 = 31
 
-const PR_WORLD: u32 = 1
-const PR_PROP: u32 = 2
+pub const PR_WORLD: u32 = 1
+pub const PR_PROP: u32 = 2
 const PR_ZWORLD: u32 = 3
 const PR_ZPROP: u32 = 4
 const PR_SKY: u32 = 5
@@ -35,7 +36,7 @@ const PR_DOWN: u32 = 7
 const PR_UP: u32 = 8
 const PR_FINAL: u32 = 9
 const PR_FXAA: u32 = 10
-const PR_RAIN: u32 = 11
+pub const PR_RAIN: u32 = 11
 const PR_SPRITE: u32 = 12
 const PR_CAR: u32 = 13
 const PR_ZCAR: u32 = 14
@@ -44,6 +45,8 @@ const PR_HUD: u32 = 16
 const PR_TAA: u32 = 17
 const PR_DOF: u32 = 18
 pub const PR_CLOUD: u32 = 19
+const PR_ROOM: u32 = 20
+const PR_GEAR: u32 = 21
 
 const FB_MS: u32 = 1
 const FB_HDR: u32 = 2
@@ -200,8 +203,9 @@ pub fn Render.programs(mut r: Render) {
     let lit = join5(G_COMMON, G_LIGHT, join3(F_WILD, F_LEAF, G_MARK), F_WORLD, F_MAIN)
     let vs = join3(G_COMMON, V_WORLD, "")
     let fz = join3(G_COMMON, FS_DEPTH, "")
-    r.g.program(PR_WORLD, none, vs, lit)
-    r.g.program(PR_PROP, "#define INST\n", vs, lit)
+    // The garage opens the game, so what it is drawn with goes to the compiler first and the outdoors follows.
+    r.g.program(PR_ROOM, "#define ROOM\n", vs, lit)
+    r.g.program(PR_GEAR, "#define INST\n#define ROOM\n", vs, lit)
     r.g.program(PR_ZWORLD, none, vs, fz)
     r.g.program(PR_ZPROP, "#define INST\n", vs, fz)
     r.g.program(PR_CAR, "#define INST\n#define CAR\n", vs, car_shader())
@@ -209,7 +213,6 @@ pub fn Render.programs(mut r: Render) {
     r.g.program(PR_DECAL, none, join3(G_COMMON, V_DECAL, ""), join3(G_COMMON, F_DECAL, ""))
     r.g.program(PR_HUD, none, join3(G_COMMON, V_HUD, ""), F_HUD)
     r.g.program(PR_SKY, none, V_FULL, join3(G_COMMON, G_SKY, F_SKYPASS))
-    r.g.program(PR_CLOUD, none, V_FULL, join3(G_COMMON, F_CLOUD, ""))
     r.g.program(PR_AIR, none, V_FULL, join3(G_COMMON, F_AIR, ""))
     r.g.program(PR_DOWN, none, V_FULL, join3(G_COMMON, F_DOWN, ""))
     r.g.program(PR_UP, none, V_FULL, join3(G_COMMON, F_UP, ""))
@@ -217,15 +220,36 @@ pub fn Render.programs(mut r: Render) {
     r.g.program(PR_FXAA, none, V_FULL, F_FXAA)
     r.g.program(PR_TAA, none, V_FULL, join3(G_COMMON, G_MOVE, F_TAA))
     r.g.program(PR_DOF, none, V_FULL, join3(G_COMMON, F_DOF, ""))
+    r.g.program(PR_WORLD, none, vs, lit)
+    r.g.program(PR_PROP, "#define INST\n", vs, lit)
+    r.g.program(PR_CLOUD, none, V_FULL, join3(G_COMMON, F_CLOUD, ""))
     r.g.program(PR_RAIN, none, join3(G_COMMON, V_RAIN, ""), join3(G_COMMON, F_RAIN, ""))
     r.g.program(PR_SPRITE, none, join3(G_COMMON, V_SPRITE, ""), join3(G_COMMON, F_SPRITE, ""))
 }
 
+/// The program fixed surroundings are drawn with.
+fn Render.solid(r: Render) -> u32 { if r.indoor { PR_ROOM } else { PR_WORLD } }
 fn Render.cube_size(r: Render) -> u32 { if r.mobile { 128 } else { 256 } }
 fn Render.shadow_size(r: Render) -> u32 { if r.mobile { 1024 } else { 2048 } }
 
+fn grain(x: u32, y: u32) -> u32 {
+    let a = fract((x & 255).to_f32() * 0.1031)
+    let b = fract((y & 255).to_f32() * 0.1031)
+    let d = a * (b + 33.33) + b * (a + 33.33) + a * (a + 33.33)
+    to_byte(fract((a + d + b + d) * (a + d)))
+}
+
+/// The lattice behind every noise in the shaders: a texel holds the four corners of its cell.
+fn Render.noise(mut r: Render) {
+    let px: Vec<u32> = Vec.with_capacity(65536)
+    for y in 0u32..256 { for x in 0u32..256 { px.push(grain(x, y) | (grain(x + 1, y) << 8) | (grain(x, y + 1) << 16) | (grain(x + 1, y + 1) << 24)) } }
+    r.g.texture(TX_NOISE, T_2D, F_RGBA8, 256, 256, 1, 1, 0)
+    r.g.tex_u32(TX_NOISE, 256, 256, 0, px)
+}
+
 /// Targets whose size never changes.
 pub fn Render.fixed_targets(mut r: Render) {
+    r.noise()
     let s = r.shadow_size()
     r.g.texture(TX_SHADOW, T_ARRAY, F_SHADOW, s, s, 2, 1, S_LINEAR)
     r.g.target(FB_SH0, 0, 0, TX_SHADOW, 0, 1, s, s)
@@ -646,6 +670,7 @@ fn light_vp(at: V3, key: V3, ext: f32, size: f32) -> M4 {
 
 /// Draws one finished frame.
 pub fn Render.draw(mut r: Render, w: World, cam: Cam, focus: V3, s: Sky, t: f32, signal: f32, look: Look) {
+    r.g.bind_tex(16, TX_NOISE)
     let aspect = r.sw.to_f32() / r.sh.to_f32()
     let f = frustum_of(cam, aspect)
     if !r.indoor {
@@ -683,7 +708,7 @@ pub fn Render.draw(mut r: Render, w: World, cam: Cam, focus: V3, s: Sky, t: f32,
     for q in r.gear {
         let base = r.texels()
         push_row(mut r.inst, q.m, 0.0, 0.0, 0.0, 0.0)
-        let b = Batch { r: r.gears[q.kind.to_u64()], base, n: 1, prog: PR_PROP }
+        let b = Batch { r: r.gears[q.kind.to_u64()], base, n: 1, prog: PR_GEAR }
         r.near.push(b)
         r.cast.push(b)
         r.mirror.push(b)
@@ -784,7 +809,7 @@ pub fn Render.draw(mut r: Render, w: World, cam: Cam, focus: V3, s: Sky, t: f32,
         r.g.clear(3)
         r.g.bind_ubo(1, UB_VIEW + 4 + q)
         r.g.state(OPAQUE)
-        r.g.use_program(PR_WORLD)
+        r.g.use_program(r.solid())
         r.statics(w, frustum_of(cc, 1.0), cp, 260.0)
         r.g.state(ST_DEPTH | ST_LEQUAL)
         r.g.use_program(PR_SKY)
@@ -800,7 +825,7 @@ pub fn Render.draw(mut r: Render, w: World, cam: Cam, focus: V3, s: Sky, t: f32,
     r.g.state(OPAQUE | ST_FRONT)
     let sea = r.set.sea && !r.mobile
     if s.wet > 0.02 || sea || r.indoor {
-        r.g.use_program(PR_WORLD)
+        r.g.use_program(r.solid())
         r.statics(w, f, cam.p, if r.mobile { 240.0 } else { 420.0 })
         r.g.state(ST_DEPTH | ST_WRITE)
         draw_batches(mut r.g, r.mirror, false)
@@ -822,7 +847,7 @@ pub fn Render.draw(mut r: Render, w: World, cam: Cam, focus: V3, s: Sky, t: f32,
     r.g.bind_target(FB_MS, r.sw, r.sh)
     r.g.clear(3)
     r.g.state(OPAQUE)
-    r.g.use_program(PR_WORLD)
+    r.g.use_program(r.solid())
     r.statics(w, f, cam.p, 5000.0)
     r.g.state(ST_DEPTH | ST_WRITE)
     draw_batches(mut r.g, r.near, false)

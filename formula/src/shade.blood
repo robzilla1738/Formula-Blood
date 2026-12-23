@@ -45,7 +45,9 @@ float h11(float p){p=fract(p*.1031);p*=p+33.33;p*=p+p;return fract(p);}
 float h21(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 vec2 h22(vec2 p){vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));q+=dot(q,q.yzx+33.33);return fract((q.xx+q.yz)*q.zy);}
 vec3 h23(vec2 p){vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));q+=dot(q,q.yxz+33.33);return fract((q.xxy+q.yzz)*q.zyx);}
-float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
+// Value noise. A texel of s16 holds a cell's four corners, so this is one fetch where hashing them took sixty steps.
+uniform highp sampler2D s16;
+float vn(vec2 p){vec2 i=floor(p),f=p-i;f=f*f*(3.-2.*f);vec4 k=texelFetch(s16,ivec2(i)&255,0);vec2 e=mix(k.xz,k.yw,f.x);return mix(e.x,e.y,f.y);}
 float fb(vec2 p){float s=0.,a=.5;for(int i=0;i<4;i++){s+=a*vn(p);p=p*2.03+17.1;a*=.5;}return s;}
 float lum(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 vec3 gc3(vec3 p){return vec3((p.xz-uGrid.xy)*uGrid.zw,sqrt(clamp(p.y,0.,60.)/60.));}
@@ -663,6 +665,11 @@ void main(){
  if(cam.w>1.5&&dot(vP,uPl.xyz)-uPl.w<.03)discard;
  Mat m;m.alb=vec3(.5);m.rough=.8;m.metal=0.;m.n=N;m.emi=vec3(0);m.ao=1.;m.coat=0.;m.wet=0.;
  float film=0.,glass=0.;bool ground=false;vec3 T=abs(N.y)>.7?vec3(1,0,0):normalize(cross(vec3(0,1,0),N));vec3 B=cross(N,T);
+ // Each program carries only the materials its models are made of; the rest would be compiled for nothing.
+#ifdef CAR
+ if(id==13)carskin(m,N,V,glass);
+ else if(id==21)person(m,N,V);
+#else
  if(id==0){
   vec2 uv=abs(N.y)>.7?vP.xz*vec2(1,-1):vec2(dot(vP,T),vP.y);
 #ifdef INST
@@ -670,20 +677,48 @@ void main(){
 #endif
   tex(m,int(vM.y+.5),uv*vM.z/16.,T,B,N,vT.rgb,(vM.w-128.)/255.);
   if(int(vM.y+.5)==5){m.metal=.55;}
- }else if(id==1)facade(m,vP,N,V,glass);
-else if(id==2){circuit(m,vP,N,film);ground=true;}
- else if(id==3){land(m,vP,N,film);ground=true;}
- else if(id==15){if(!crowd(m,N))discard;}
+ }
  else if(id==16)board(m,N);
- else if(id==17){if(!fence())discard;m.alb=vec3(.34,.35,.36);m.metal=.7;m.rough=.42;if(dot(N,V)<0.){m.n=-N;N=-N;}}
- else if(id==18)wall(m,N);
- else if(id==19)flag(m,N,V);
- else if(id==20)bay(m,N,V,glass);
+#ifdef ROOM
  else if(id==14){ // polished floor: sealed concrete, bay lines, faint scuffs
   vec2 q=vP.xz-vec2(246.,434.6);m.alb=vec3(.034,.035,.038)*(.86+.28*fb(q*1.7))*(.85+.3*vn(q*37.));float sc=fb(q*vec2(1.3,7.))*.6+fb(q*3.1+9.)*.4;m.n=normalize(m.n+vec3(0,14.,0));m.rough=.20+.10*sc;
   float w=length(fwidth(q))+.002;float c=cos(-.98),s=sin(-.98);vec2 b=vec2(q.x*c-q.y*s,q.x*s+q.y*c);vec2 a=abs(b);float rd=rb(a,vec2(0.),vec2(2.05,4.0),.35);float ln=smoothstep(w,-w,abs(rd)-.022);m.alb=mix(m.alb,vec3(.42,.055,.022),ln*(.75+.25*sc));
   float jt=min(abs(fract(q.x/4.1+.23)-.5)*4.1,abs(fract(q.y/4.75+.5)-.5)*4.75);m.alb*=1.-.8*smoothstep(.004+w,.002,jt);film=.62+.16*sc;ground=true;
- }else if(id==4){
+  }
+#else
+ else if(id==1)facade(m,vP,N,V,glass);
+ else if(id==3){land(m,vP,N,film);ground=true;}
+ else if(id==15){if(!crowd(m,N))discard;}
+#ifdef INST
+ else if(id==19)flag(m,N,V);
+ else if(id==6){
+  if(!foliage(m,vP,N,V,vT,vU,vM.y,vM.z,floor(vI.x+.5),vP-vO,gl_FrontFacing))discard;
+ }
+#else
+ else if(id==2){circuit(m,vP,N,film);ground=true;}
+ else if(id==17){if(!fence())discard;m.alb=vec3(.34,.35,.36);m.metal=.7;m.rough=.42;if(dot(N,V)<0.){m.n=-N;N=-N;}}
+ else if(id==18)wall(m,N);
+ else if(id==20)bay(m,N,V,glass);
+ else if(id==7)shopfront(m,N,V,glass);
+ else if(id==9){
+  vec2 px=vU*vec2(150.,92.);float f=smoothstep(.9,.25,max(fwidth(px.x),fwidth(px.y)));vec2 q=abs(fract(px)-.5);
+  vec3 c=poster(mix(vU,(floor(px)+.5)/vec2(150.,92.),f),vM.y,uTime);c=c*c*mix(1.,1.5*step(max(q.x,q.y),.40),f);m.alb=vec3(.02);m.rough=.25;m.emi=c*mix(.8,3.0,uNight);
+ }
+ else if(id==8){
+  float t=uTime;vec2 q=vP.xz;float dist=length(cam.xyz-vP);float k=1./(1.+dist*.012);vec2 g=vec2(0);
+  vec2 dr=vec2(.2,-1.);float fq=.22,am=.055;for(int i=0;i<6;i++){float x=dot(q,dr)*fq+t*sqrt(fq*9.8)*.8;g+=dr*cos(x+sin(x*.37)*.8)*am;dr=mat2(.77,.64,-.64,.77)*dr;fq*=1.72;am*=.86;}
+  g+=(vec2(vn(q*2.3+t),vn(q*2.3-t+9.))-.5)*.14;
+  vec3 n=normalize(vec3(-g.x*k,1.,-g.y*k));float fre=.02+.98*pow(1.-max(dot(n,V),0.),5.);
+  vec3 r=reflect(-V,n);r.y=abs(r.y);vec3 c;
+  if(cam.w<.5){vec2 uv=gl_FragCoord.xy/vp.xy+n.xz*vec2(.11,-.16);c=textureLod(s7,clamp(uv,.002,.998),1.2).rgb;}else c=uHor;
+  vec3 deep=(uScape==0?vec3(.006,.060,.085):vec3(.005,.016,.022))*(uZen+uHor+uKeyC*.05)*.62*(1.-uNight*.4)+vec3(.0006,.001,.0016);
+  c=mix(deep,c,fre);c+=uKeyC*min(D_ggx(max(dot(n,normalize(V+uKey)),0.),.03),40.)*.02*fre*8.;
+  c+=texture(s4,gc3(vP)).rgb*uLamp*.02;
+  O=vec4(fogged(c,vP),tag);return;
+ }
+#endif
+#endif
+ else if(id==4){
   float s=vM.y/255.;s=s*s*26.;int k=int(vM.z+.5);
   if(k==1)s*=.03+.97*uNight;
   else if(k==2)s=s*step(vM.w+.5,uSignal)+.02;
@@ -699,17 +734,8 @@ else if(id==2){circuit(m,vP,N,film);ground=true;}
   if(core+halo<.05)discard;
   float a=max(core,halo*.4);if(core<.2&&h21(gl_FragCoord.xy)>a*1.6)discard;
   O=vec4(fogged(e+vec3(.01),vP),tag);return;
- }else if(id==6){
-  if(!foliage(m,vP,N,V,vT,vU,vM.y,vM.z,floor(vI.x+.5),vP-vO,gl_FrontFacing))discard;
- }else if(id==7)shopfront(m,N,V,glass);
-#ifdef CAR
- else if(id==13)carskin(m,N,V,glass);
- else if(id==21)person(m,N,V);
-#endif
- else if(id==9){
-  vec2 px=vU*vec2(150.,92.);float f=smoothstep(.9,.25,max(fwidth(px.x),fwidth(px.y)));vec2 q=abs(fract(px)-.5);
-  vec3 c=poster(mix(vU,(floor(px)+.5)/vec2(150.,92.),f),vM.y,uTime);c=c*c*mix(1.,1.5*step(max(q.x,q.y),.40),f);m.alb=vec3(.02);m.rough=.25;m.emi=c*mix(.8,3.0,uNight);
  }else if(id==10){m.alb=vT.rgb*vT.rgb;m.rough=.34;m.coat=.8;if(dot(m.n,V)<0.)m.n=-m.n;N=dot(N,V)<0.?-N:N;}
+#endif
  else if(id==11){
   m.alb=vT.rgb*vT.rgb;m.metal=1.;m.rough=.2;float r=length(vO.yz);
 #ifdef CAR
@@ -722,18 +748,6 @@ else if(id==2){circuit(m,vP,N,film);ground=true;}
 #ifdef CAR
   tyre(m);
 #endif
- }
- else if(id==8){
-  float t=uTime;vec2 q=vP.xz;float dist=length(cam.xyz-vP);float k=1./(1.+dist*.012);vec2 g=vec2(0);
-  vec2 dr=vec2(.2,-1.);float fq=.22,am=.055;for(int i=0;i<6;i++){float x=dot(q,dr)*fq+t*sqrt(fq*9.8)*.8;g+=dr*cos(x+sin(x*.37)*.8)*am;dr=mat2(.77,.64,-.64,.77)*dr;fq*=1.72;am*=.86;}
-  g+=(vec2(vn(q*2.3+t),vn(q*2.3-t+9.))-.5)*.14;
-  vec3 n=normalize(vec3(-g.x*k,1.,-g.y*k));float fre=.02+.98*pow(1.-max(dot(n,V),0.),5.);
-  vec3 r=reflect(-V,n);r.y=abs(r.y);vec3 c;
-  if(cam.w<.5){vec2 uv=gl_FragCoord.xy/vp.xy+n.xz*vec2(.11,-.16);c=textureLod(s7,clamp(uv,.002,.998),1.2).rgb;}else c=uHor;
-  vec3 deep=(uScape==0?vec3(.006,.060,.085):vec3(.005,.016,.022))*(uZen+uHor+uKeyC*.05)*.62*(1.-uNight*.4)+vec3(.0006,.001,.0016);
-  c=mix(deep,c,fre);c+=uKeyC*min(D_ggx(max(dot(n,normalize(V+uKey)),0.),.03),40.)*.02*fre*8.;
-  c+=texture(s4,gc3(vP)).rgb*uLamp*.02;
-  O=vec4(fogged(c,vP),tag);return;
  }
  // weather: water darkens and smooths whatever faces the sky
  float expo=smoothstep(.2,.9,N.y);
