@@ -1,0 +1,168 @@
+/// Triangle builder. A vertex is eight words: position, packed normal, uv, tint and material.
+namespace vermilion
+
+pub struct Mesh { pub v: Vec<u32>, pub i: Vec<u32>, pub mat: u32, pub tint: u32 }
+
+pub fn Mesh.new() -> Mesh { Mesh { v: [], i: [], mat: 0, tint: 0xffffffff } }
+
+/// Attribute table for `Gfx.vao`: position, normal, uv, tint, material.
+pub const MESH_ATTRS: [u32; 25] = [
+    0, 3, 0, 0, 0,
+    1, 4, 2, 1, 12,
+    2, 2, 0, 0, 16,
+    3, 4, 1, 1, 24,
+    4, 4, 1, 0, 28,
+]
+
+// Material ids shared with the shaders.
+pub const M_TEX: u32 = 0
+pub const M_FACADE: u32 = 1
+pub const M_ROAD: u32 = 2
+pub const M_WALK: u32 = 3
+pub const M_GLOW: u32 = 4
+pub const M_TEXT: u32 = 5
+pub const M_LEAF: u32 = 6
+pub const M_SHOP: u32 = 7
+pub const M_SEA: u32 = 8
+pub const M_AD: u32 = 9
+pub const M_PAINT: u32 = 10
+pub const M_CHROME: u32 = 11
+pub const M_RUBBER: u32 = 12
+
+pub fn rgba(r: f32, g: f32, b: f32, a: f32) -> u32 {
+    (sat(r) * 255.0 + 0.5).to_u32() | ((sat(g) * 255.0 + 0.5).to_u32() << 8)
+        | ((sat(b) * 255.0 + 0.5).to_u32() << 16) | ((sat(a) * 255.0 + 0.5).to_u32() << 24)
+}
+pub fn mat4b(id: u32, a: u32, b: u32, c: u32) -> u32 { id | ((a & 255) << 8) | ((b & 255) << 16) | ((c & 255) << 24) }
+
+fn snorm(x: f32) -> u32 { ((clampf(x, -1.0, 1.0) * 127.0).to_i32() & 255).to_u32() }
+pub fn pack_n(n: V3, w: f32) -> u32 { snorm(n.x) | (snorm(n.y) << 8) | (snorm(n.z) << 16) | (snorm(w) << 24) }
+
+/// Texture material: layer, repeats per 16 m, and a roughness bias (128 is neutral).
+pub fn Mesh.tex(mut m: Mesh, layer: u32, per16: u32, tint: u32) {
+    m.mat = mat4b(M_TEX, layer, per16, 128)
+    m.tint = tint
+}
+pub fn Mesh.set(mut m: Mesh, mat: u32, tint: u32) {
+    m.mat = mat
+    m.tint = tint
+}
+pub fn Mesh.count(m: Mesh) -> u32 { (m.v.len() / 8).to_u32() }
+
+pub fn Mesh.vert(mut m: Mesh, p: V3, n: V3, u: f32, v: f32) -> u32 {
+    let k = m.count()
+    m.v.push(p.x.to_bits())
+    m.v.push(p.y.to_bits())
+    m.v.push(p.z.to_bits())
+    m.v.push(pack_n(n, 0.0))
+    m.v.push(u.to_bits())
+    m.v.push(v.to_bits())
+    m.v.push(m.tint)
+    m.v.push(m.mat)
+    k
+}
+pub fn Mesh.tri(mut m: Mesh, a: u32, b: u32, c: u32) {
+    m.i.push(a)
+    m.i.push(b)
+    m.i.push(c)
+}
+/// A flat quad, counter-clockwise from `a`, with uv corners.
+pub fn Mesh.quad_uv(mut m: Mesh, a: V3, b: V3, c: V3, d: V3, u0: f32, v0: f32, u1: f32, v1: f32) {
+    let n = b.sub(a).cross(d.sub(a)).norm()
+    let i = m.vert(a, n, u0, v0)
+    let _ = m.vert(b, n, u1, v0)
+    let _ = m.vert(c, n, u1, v1)
+    let _ = m.vert(d, n, u0, v1)
+    m.tri(i, i + 1, i + 2)
+    m.tri(i, i + 2, i + 3)
+}
+/// A flat quad whose uv is measured in metres.
+pub fn Mesh.quad(mut m: Mesh, a: V3, b: V3, c: V3, d: V3) {
+    m.quad_uv(a, b, c, d, 0.0, 0.0, b.sub(a).length(), d.sub(a).length())
+}
+
+/// An axis-aligned box. `faces` bits: 1 +x, 2 -x, 4 +y, 8 -y, 16 +z, 32 -z.
+pub fn Mesh.aabb(mut m: Mesh, a: V3, b: V3, faces: u32) {
+    m.obox(v3((a.x + b.x) * 0.5, a.y, (a.z + b.z) * 0.5), 0.0, b.x - a.x, b.y - a.y, b.z - a.z, faces)
+}
+pub const ALL: u32 = 63
+pub const NO_BASE: u32 = 55
+
+/// A box standing on `p`, turned by `yaw`; uv is in metres on every face.
+pub fn Mesh.obox(mut m: Mesh, p: V3, yaw: f32, w: f32, h: f32, d: f32, faces: u32) {
+    let c = cosf(yaw)
+    let s = sinf(yaw)
+    let x = v3(c * w * 0.5, 0.0, -s * w * 0.5)
+    let z = v3(s * d * 0.5, 0.0, c * d * 0.5)
+    let up = v3(0.0, h, 0.0)
+    let a = p.sub(x).add(z)
+    let b = p.add(x).add(z)
+    let e = p.add(x).sub(z)
+    let f = p.sub(x).sub(z)
+    if faces & 16 != 0 { m.quad(a, b, b.add(up), a.add(up)) }
+    if faces & 1 != 0 { m.quad(b, e, e.add(up), b.add(up)) }
+    if faces & 32 != 0 { m.quad(e, f, f.add(up), e.add(up)) }
+    if faces & 2 != 0 { m.quad(f, a, a.add(up), f.add(up)) }
+    if faces & 4 != 0 { m.quad(a.add(up), b.add(up), e.add(up), f.add(up)) }
+    if faces & 8 != 0 { m.quad(f, e, b, a) }
+}
+
+/// A smooth tube between two points, with optional end caps.
+pub fn Mesh.tube(mut m: Mesh, a: V3, b: V3, r0: f32, r1: f32, seg: u32, caps: bool) {
+    let ax = b.sub(a)
+    let len = ax.length()
+    let t = ax.norm()
+    let hint = if absf(t.y) > 0.9 { v3(1.0, 0.0, 0.0) } else { v3(0.0, 1.0, 0.0) }
+    let s = hint.cross(t).norm()
+    let q = t.cross(s)
+    let base = m.count()
+    for k in 0..seg + 1 {
+        let f = k.to_f32() / seg.to_f32()
+        let n = s.scale(cosf(f * TAU)).add(q.scale(sinf(f * TAU)))
+        let slope = (r0 - r1) / fmax(len, 0.001)
+        let nn = n.mad(t, slope).norm()
+        let _ = m.vert(a.mad(n, r0), nn, f * TAU * r0, 0.0)
+        let _ = m.vert(b.mad(n, r1), nn, f * TAU * r0, len)
+    }
+    for k in 0..seg {
+        let i = base + k * 2
+        m.tri(i, i + 2, i + 3)
+        m.tri(i, i + 3, i + 1)
+    }
+    if caps {
+        for e in 0..2 {
+            let p = if e == 0 { a } else { b }
+            let r = if e == 0 { r0 } else { r1 }
+            let n = if e == 0 { t.scale(-1.0) } else { t }
+            let c = m.vert(p, n, 0.0, 0.0)
+            for k in 0..seg + 1 {
+                let f = k.to_f32() / seg.to_f32() * TAU
+                let _ = m.vert(p.add(s.scale(cosf(f) * r)).add(q.scale(sinf(f) * r)), n, cosf(f) * r, sinf(f) * r)
+            }
+            for k in 0..seg {
+                if e == 0 { m.tri(c, c + k + 2, c + k + 1) } else { m.tri(c, c + k + 1, c + k + 2) }
+            }
+        }
+    }
+}
+
+/// A low sphere, used for lamps, bushes and joints.
+pub fn Mesh.ball(mut m: Mesh, p: V3, rx: f32, ry: f32, rz: f32, seg: u32) {
+    let base = m.count()
+    let rows = seg / 2
+    for j in 0..rows + 1 {
+        let t = j.to_f32() / rows.to_f32() * PI
+        for i in 0..seg + 1 {
+            let f = i.to_f32() / seg.to_f32() * TAU
+            let n = v3(sinf(t) * cosf(f), cosf(t), sinf(t) * sinf(f))
+            let _ = m.vert(v3(p.x + n.x * rx, p.y + n.y * ry, p.z + n.z * rz), v3(n.x / rx, n.y / ry, n.z / rz).norm(), f, t)
+        }
+    }
+    for j in 0..rows {
+        for i in 0..seg {
+            let a = base + j * (seg + 1) + i
+            m.tri(a, a + 1, a + seg + 2)
+            m.tri(a, a + seg + 2, a + seg + 1)
+        }
+    }
+}

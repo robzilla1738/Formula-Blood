@@ -1,0 +1,111 @@
+/// VERMILION's entry points. The page calls `vm_open` once, then `vm_step` and `vm_pull` every frame.
+namespace vermilion
+
+pub struct Game {
+    r: Render
+    city: City
+    stage: u32
+    t: f32
+    hour: f32
+    wet: f32
+    rain: f32
+    cloud: f32
+    cam: Cam
+    focus: V3
+}
+
+@export("vm_open")
+pub fn vm_open(seed: u32, mobile: u32) -> u64 {
+    let g = Game {
+        r: Render.new(mobile != 0), city: City.new(seed), stage: 0, t: 0.0, hour: 19.6, wet: 0.8, rain: 0.0, cloud: 0.35,
+        cam: Cam { p: v3(200.0, 2.2, 216.0), f: v3(1.0, 0.02, 0.0), up: v3(0.0, 1.0, 0.0), fov: 1.05 }, focus: v3(200.0, 0.0, 216.0),
+    }
+    std.hot.box_new<Game>(move g)
+}
+
+/// Start-up work, one slice per frame so the page stays alive.
+fn Game.load(mut g: Game) {
+    let s = g.stage
+    let size: u32 = if g.r.mobile { 256 } else { 512 }
+    if s == 0 {
+        g.r.programs()
+        g.r.fixed_targets()
+        g.r.g.texture(TX_ALB, T_ARRAY, F_SRGB8, size, size, N_LAYERS, 0, S_LINEAR | S_MIPS | S_REPEAT)
+        g.r.g.texture(TX_DET, T_ARRAY, F_RGBA8, size, size, N_LAYERS, 0, S_LINEAR | S_MIPS | S_REPEAT)
+        build_font(mut g.r.g, TX_FONT)
+    } else if s <= N_LAYERS {
+        build_layer(mut g.r.g, TX_ALB, TX_DET, s - 1, size)
+        if s == N_LAYERS {
+            g.r.g.mips(TX_ALB)
+            g.r.g.mips(TX_DET)
+        }
+    } else if s == N_LAYERS + 1 {
+        for j in 0..NZ { for i in 0..NX { g.city.block(i, j) } }
+        g.city.edges()
+        g.r.g.buffer_u32(1, 0, g.city.mesh.v)
+        g.r.g.buffer_u32(2, 1, g.city.mesh.i)
+        g.r.g.vao(1, 1, 2, 32, MESH_ATTRS)
+        g.city.mesh.v = []
+        g.city.mesh.i = []
+        let p = Mesh.new()
+        g.r.props = build_props(mut p)
+        g.r.g.buffer_u32(3, 0, p.v)
+        g.r.g.buffer_u32(4, 1, p.i)
+        g.r.g.vao(2, 3, 4, 32, MESH_ATTRS)
+    } else {
+        let b = bake_lights(g.city)
+        upload_bake(mut g.r.g, g.city, b, TX_GRID, TX_GDIR)
+    }
+    g.stage += 1
+}
+
+const READY: u32 = 14
+
+@export("vm_step")
+pub fn vm_step(h: u64, input: [f32]) -> u32 {
+    let .Some(g) = std.hot.try_box_take<Game>(h) else { return 0 }
+    defer { std.hot.box_put<Game>(h, move g) }
+    g.r.g.c.clear()
+    if g.stage < READY {
+        g.load()
+        return g.r.g.c.len().to_u32()
+    }
+    let dt = input[0]
+    let w = input[1].to_u32()
+    let hh = input[2].to_u32()
+    g.t += dt
+    if w != g.r.w || hh != g.r.h { g.r.sized_targets(w, hh) }
+    g.r.inst.clear()
+    g.r.near.clear()
+    g.r.cast.clear()
+    g.r.dyns.clear()
+    g.r.sprites.clear()
+    let s = sky_at(g.hour, g.cloud, g.wet, g.rain)
+    g.r.draw(g.city, g.cam, g.focus, s, g.t, fract(g.t / 24.0), Look {})
+    g.r.g.c.len().to_u32()
+}
+
+@export("vm_pull")
+pub fn vm_pull(h: u64, mut out: [u32]) -> u32 {
+    let .Some(g) = std.hot.try_box_take<Game>(h) else { return 0 }
+    defer { std.hot.box_put<Game>(h, move g) }
+    let n = g.r.g.c.len()
+    if n > out.len() { return 0 }
+    for i in 0..n { out[i] = g.r.g.c[i] }
+    n.to_u32()
+}
+
+/// Test hook: set the hour, weather and camera.
+@export("vm_debug")
+pub fn vm_debug(h: u64, a: [f32]) {
+    let .Some(g) = std.hot.try_box_take<Game>(h) else { return }
+    defer { std.hot.box_put<Game>(h, move g) }
+    g.hour = a[0]
+    g.wet = a[1]
+    g.rain = a[2]
+    g.cloud = a[3]
+    g.cam.p = v3(a[4], a[5], a[6])
+    g.cam.f = v3(cosf(a[7]) * cosf(a[8]), sinf(a[8]), sinf(a[7]) * cosf(a[8]))
+    g.cam.fov = a[9]
+    g.focus = v3(a[4], 0.0, a[6])
+}

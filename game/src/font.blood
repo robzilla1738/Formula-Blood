@@ -1,0 +1,128 @@
+/// A condensed stroke typeface drawn for this game, baked to a distance-field atlas.
+/// Glyphs are polylines on a 4 x 6 grid: digit pairs are points, a space lifts the pen.
+namespace vermilion
+
+const GLYPHS: [str; 64] = [
+    "", "2622 2020", "1614 3634", "1115 3135 0444 0242", "453616050413334241301001 2620",
+    "0046 0515 3141", "400516360401103042", "2624", "36242230", "16242210", "0145 0541 0343", "2125 0343", "2110",
+    "1333", "2020", "0046",
+    "160501103041453616", "142620 1030", "05163645440040", "05163645443313 334241301001", "30360242", "460603334241301001",
+    "4536160501103041423303", "064610", "13040516364544331302011030414233", "4313040516364541301001",
+    "2121 2525", "2110 2525", "450341", "0444 0242", "054301", "05163645442322 2020",
+    "3313244231", "000416364440 0343", "00063645443303 3342413000", "4536160501103041", "00062644422000", "46060040 0333",
+    "460600 0333", "45361605011030414323", "0006 4046 0343", "2026", "4641301001", "0006 4602 2440", "060040", "0006234640",
+    "00064046", "160501103041453616", "00063645443303", "160501103041453616 2240", "00063645443303 2340",
+    "453616050413334241301001", "0646 2620", "060110304146", "062046", "0610233046", "0640 0046", "062346 2320", "06460040",
+    "36161030", "0640", "16363010", "142634", "0040",
+]
+
+/// Glyph index for a byte; lower case maps to capitals.
+fn glyph_of(c: u8) -> u64 {
+    let k = c.to_u64()
+    if k >= 97 && k <= 122 { return k - 64 }
+    if k < 32 || k > 95 { return 0 }
+    k - 32
+}
+
+fn seg_dist(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let dx = bx - ax
+    let dy = by - ay
+    let l = dx * dx + dy * dy
+    let t = if l > 0.0 { sat(((px - ax) * dx + (py - ay) * dy) / l) } else { 0.0 }
+    let ex = px - ax - dx * t
+    let ey = py - ay - dy * t
+    (ex * ex + ey * ey).sqrt()
+}
+
+/// Distance from a grid point to a glyph's nearest stroke, in grid units.
+fn glyph_dist(g: u64, x: f32, y: f32) -> f32 {
+    let s: [u8] = GLYPHS[g]
+    let best: f32 = 9.0
+    let have = false
+    let lx: f32 = 0.0
+    let ly: f32 = 0.0
+    let half: f32 = -1.0
+    for c in s {
+        if c == ' ' {
+            // A space between two complete points lifts the pen; inside a pair it is ignored.
+            if half < 0.0 { have = false }
+        } else {
+            let d = (c.to_u32() - 48).to_f32()
+            if half < 0.0 {
+                half = d
+            } else {
+                if have { best = fmin(best, seg_dist(x, y, lx, ly, half, d)) }
+                lx = half
+                ly = d
+                half = -1.0
+                have = true
+            }
+        }
+    }
+    best
+}
+
+/// Advance width in grid units.
+pub fn glyph_adv(c: u8) -> f32 {
+    let g = glyph_of(c)
+    if g == 0 { return 3.0 }
+    if g == 41 || g == 1 || g == 7 || g == 12 || g == 14 || g == 26 || g == 27 { return 3.0 }
+    if g == 13 || g == 8 || g == 9 || g == 17 { return 4.4 }
+    5.5
+}
+/// Thin glyphs sit in the middle of the grid; this pulls them back to the pen.
+pub fn glyph_shift(c: u8) -> f32 {
+    let g = glyph_of(c)
+    if g == 41 || g == 1 || g == 7 || g == 12 || g == 14 || g == 26 || g == 27 { return -1.25 }
+    if g == 13 || g == 8 || g == 9 || g == 17 { return -0.55 }
+    0.0
+}
+pub fn text_width(s: str) -> f32 {
+    let w: f32 = 0.0
+    let b: [u8] = s
+    for c in b { w += glyph_adv(c) }
+    w - 1.5
+}
+
+/// 512 x 512, 8 x 8 cells of 64 texels; one grid unit is 8 texels and glyph origins sit at (16, 8).
+pub fn build_font(mut g: Gfx, tex: u32) {
+    let px: Vec<u32> = Vec.with_capacity(262144)
+    for y in 0..512 {
+        for x in 0..512 {
+            let cell = (y / 64) * 8 + x / 64
+            let gx = ((x % 64).to_f32() + 0.5 - 16.0) / 8.0
+            let gy = ((y % 64).to_f32() + 0.5 - 8.0) / 8.0
+            let d = glyph_dist(cell, gx, gy)
+            let v = to_byte(sat(1.0 - d * 0.5))
+            px.push(v | (v << 8) | (v << 16) | 0xff000000)
+        }
+    }
+    g.texture(tex, T_2D, F_RGBA8, 512, 512, 1, 0, S_LINEAR | S_MIPS)
+    g.tex_u32(tex, 512, 512, 0, px)
+    g.mips(tex)
+}
+
+/// Lays text on a plane: `o` is the lower-left corner, `r` and `u` are unit axes, `h` is cap height.
+pub fn Mesh.text(mut m: Mesh, s: str, o: V3, r: V3, u: V3, h: f32) {
+    let k = h / 6.0
+    let pen: f32 = 0.0
+    let b: [u8] = s
+    for c in b {
+        let g = glyph_of(c)
+        if g != 0 {
+            let cx = (g % 8).to_f32() * 64.0 / 512.0
+            let cy = (g / 8).to_f32() * 64.0 / 512.0
+            let e: f32 = 64.0 / 512.0
+            // The quad covers x -1..5 and y -1..7 of the grid.
+            let x0 = (pen + glyph_shift(c) - 1.0) * k
+            let x1 = (pen + glyph_shift(c) + 5.0) * k
+            let y0 = -k
+            let y1 = 7.0 * k
+            m.quad_uv(
+                o.mad(r, x0).mad(u, y0), o.mad(r, x1).mad(u, y0), o.mad(r, x1).mad(u, y1), o.mad(r, x0).mad(u, y1),
+                cx + e * 0.125, cy, cx + e * 0.875, cy + e,
+            )
+        }
+        pen += glyph_adv(c)
+    }
+}

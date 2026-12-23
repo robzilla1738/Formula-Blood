@@ -1,0 +1,732 @@
+/// Port Vermilion: a street grid between a skyline and the sea.
+/// Streets run along x = i * PX and z = j * PZ; the ocean is south, past the last avenue.
+namespace vermilion
+
+pub const PX: f32 = 96.0
+pub const PZ: f32 = 72.0
+pub const NX: u32 = 7
+pub const NZ: u32 = 6
+/// Half width of the carriageway, curb to curb.
+pub const RW: f32 = 7.5
+pub const WALK: f32 = 4.5
+pub const CURB: f32 = 0.16
+pub const X_MAX: f32 = 672.0
+pub const Z_MAX: f32 = 432.0
+pub const SEA_Z: f32 = 474.0
+
+@derive(Copy)
+pub struct Box2 { pub x0: f32, pub z0: f32, pub x1: f32, pub z1: f32, pub h: f32 }
+
+@derive(Copy)
+pub struct Light { pub p: V3, pub c: V3, pub r: f32 }
+
+@derive(Copy)
+pub struct Prop { pub kind: u32, pub p: V3, pub yaw: f32, pub s: f32, pub v: f32 }
+
+@derive(Copy)
+pub struct Chunk { pub first: u32, pub count: u32, pub lo: V3, pub hi: V3, pub p0: u32, pub p1: u32 }
+
+pub const P_LAMP: u32 = 0
+pub const P_PALM: u32 = 1
+pub const P_TREE: u32 = 2
+pub const P_HYDRANT: u32 = 3
+pub const P_SIGNAL: u32 = 4
+pub const P_BIN: u32 = 5
+pub const P_BENCH: u32 = 6
+pub const P_NEWS: u32 = 7
+pub const P_DUMPSTER: u32 = 8
+pub const P_BOLLARD: u32 = 9
+pub const P_BUSH: u32 = 10
+pub const P_SHELTER: u32 = 11
+pub const N_PROPS: u32 = 12
+
+pub struct City {
+    pub mesh: Mesh
+    pub chunks: Vec<Chunk>
+    pub boxes: Vec<Box2>
+    pub lights: Vec<Light>
+    pub props: Vec<Prop>
+    /// Building height over a coarse grid, for light occlusion and sky visibility.
+    pub height: Vec<f32>
+    pub rng: Rng
+}
+
+pub const HC: f32 = 3.0
+pub const HX: u32 = 280
+pub const HZ: u32 = 200
+pub const HOX: f32 = -84.0
+pub const HOZ: f32 = -84.0
+
+pub fn City.new(seed: u32) -> City {
+    City {
+        mesh: Mesh.new(), chunks: [], boxes: [], lights: [], props: [],
+        height: Vec.filled<f32>((HX * HZ).to_u64(), 0.0), rng: Rng { s: seed },
+    }
+}
+
+pub fn City.height_at(c: City, x: f32, z: f32) -> f32 {
+    let i = ((x - HOX) / HC).to_i32()
+    let j = ((z - HOZ) / HC).to_i32()
+    if i < 0 || j < 0 || i >= 280 || j >= 200 { return 0.0 }
+    c.height[(j * 280 + i).to_u64()]
+}
+
+fn City.solid(mut c: City, x0: f32, z0: f32, x1: f32, z1: f32, h: f32) {
+    c.boxes.push(Box2 { x0, z0, x1, z1, h })
+    let i0 = fmax((x0 - HOX) / HC, 0.0).to_u32()
+    let i1 = fmax((x1 - HOX) / HC, 0.0).to_u32()
+    let j0 = fmax((z0 - HOZ) / HC, 0.0).to_u32()
+    let j1 = fmax((z1 - HOZ) / HC, 0.0).to_u32()
+    for j in j0..j1 + 1 {
+        for i in i0..i1 + 1 {
+            if i < HX && j < HZ {
+                let cx = HOX + (i.to_f32() + 0.5) * HC
+                let cz = HOZ + (j.to_f32() + 0.5) * HC
+                if cx > x0 && cx < x1 && cz > z0 && cz < z1 {
+                    let k = (j * HX + i).to_u64()
+                    c.height[k] = fmax(c.height[k], h)
+                }
+            }
+        }
+    }
+}
+
+fn City.light(mut c: City, p: V3, col: V3, r: f32) { c.lights.push(Light { p, c: col, r }) }
+fn City.prop(mut c: City, kind: u32, x: f32, y: f32, z: f32, yaw: f32, s: f32) {
+    let v = c.rng.f()
+    c.props.push(Prop { kind, p: v3(x, y, z), yaw, s, v })
+}
+
+// ── façades ─────────────────────────────────────────────────────────────────────────────────────
+
+pub const S_GLASS: u32 = 0
+pub const S_GRID: u32 = 1
+pub const S_BRICKS: u32 = 2
+pub const S_DECO: u32 = 3
+pub const S_HOTEL: u32 = 4
+pub const S_RIBBON: u32 = 5
+
+fn bay_of(style: u32) -> f32 {
+    match style { 0 => 1.6, 1 => 3.2, 2 => 2.7, 3 => 2.3, 4 => 3.5, _ => 6.0 }
+}
+fn floor_of(style: u32) -> f32 {
+    match style { 0 => 3.9, 1 => 3.6, 2 => 3.3, 3 => 3.5, 4 => 3.2, _ => 3.8 }
+}
+
+/// Corner and outward axis for side `k` of a rectangle (0 +z, 1 +x, 2 -z, 3 -x).
+fn side(b: Box2, k: u32) -> (V3, V3, V3, f32) {
+    if k == 0 { return (v3(b.x0, 0.0, b.z1), v3(1.0, 0.0, 0.0), v3(0.0, 0.0, 1.0), b.x1 - b.x0) }
+    if k == 1 { return (v3(b.x1, 0.0, b.z1), v3(0.0, 0.0, -1.0), v3(1.0, 0.0, 0.0), b.z1 - b.z0) }
+    if k == 2 { return (v3(b.x1, 0.0, b.z0), v3(-1.0, 0.0, 0.0), v3(0.0, 0.0, -1.0), b.x1 - b.x0) }
+    (v3(b.x0, 0.0, b.z0), v3(0.0, 0.0, 1.0), v3(-1.0, 0.0, 0.0), b.z1 - b.z0)
+}
+
+/// A windowed wall from `y0` to `y1`, uv in bays and floors.
+fn City.walls(mut c: City, b: Box2, y0: f32, y1: f32, style: u32, tint: u32, seed: u32) {
+    c.mesh.set(mat4b(M_FACADE, style, seed, 0), tint)
+    let up = v3(0.0, 1.0, 0.0)
+    let floors = fmax(floorf((y1 - y0) / floor_of(style) + 0.5), 1.0)
+    for k in 0..4 {
+        let (o, r, _, w) = side(b, k.to_u32())
+        let bays = fmax(floorf(w / bay_of(style) + 0.5), 1.0)
+        let a = o.mad(up, y0)
+        let e = o.mad(r, w).mad(up, y0)
+        let u0 = k.to_f32() * 40.0
+        c.mesh.quad_uv(a, e, e.mad(up, y1 - y0), a.mad(up, y1 - y0), u0, 0.0, u0 + bays, floors)
+    }
+}
+
+/// A projecting band around a building.
+fn City.band(mut c: City, b: Box2, y: f32, h: f32, out: f32) {
+    c.mesh.aabb(v3(b.x0 - out, y, b.z0 - out), v3(b.x1 + out, y + h, b.z1 + out), ALL)
+}
+
+fn City.roof(mut c: City, b: Box2, y: f32, trim: u32, layer: u32) {
+    let w = b.x1 - b.x0
+    let d = b.z1 - b.z0
+    c.mesh.tex(L_GRAVEL, 5, 0xffb0b0b4)
+    c.mesh.quad(v3(b.x0, y, b.z1), v3(b.x1, y, b.z1), v3(b.x1, y, b.z0), v3(b.x0, y, b.z0))
+    // Parapet.
+    c.mesh.tex(layer, 8, trim)
+    let t: f32 = 0.35
+    c.mesh.aabb(v3(b.x0, y, b.z0), v3(b.x1, y + 1.0, b.z0 + t), NO_BASE)
+    c.mesh.aabb(v3(b.x0, y, b.z1 - t), v3(b.x1, y + 1.0, b.z1), NO_BASE)
+    c.mesh.aabb(v3(b.x0, y, b.z0 + t), v3(b.x0 + t, y + 1.0, b.z1 - t), NO_BASE)
+    c.mesh.aabb(v3(b.x1 - t, y, b.z0 + t), v3(b.x1, y + 1.0, b.z1 - t), NO_BASE)
+    if w < 7.0 || d < 7.0 { return }
+    // Stair head and plant.
+    c.mesh.tex(L_CONCRETE, 6, 0xffb8b4b0)
+    let sx = c.rng.range(b.x0 + 2.0, b.x1 - 5.0)
+    let sz = c.rng.range(b.z0 + 2.0, b.z1 - 5.0)
+    c.mesh.aabb(v3(sx, y, sz), v3(sx + 3.2, y + 2.8, sz + 3.2), NO_BASE)
+    c.mesh.tex(L_METAL, 10, 0xffc8ccd0)
+    let n = 2 + c.rng.pick(4)
+    for _ in 0..n {
+        let ax = c.rng.range(b.x0 + 1.5, b.x1 - 3.5)
+        let az = c.rng.range(b.z0 + 1.5, b.z1 - 3.0)
+        let ah = c.rng.range(0.9, 1.7)
+        c.mesh.aabb(v3(ax, y + 0.2, az), v3(ax + 2.0, y + ah, az + 1.4), NO_BASE)
+        c.mesh.tube(v3(ax + 1.0, y + ah, az + 0.7), v3(ax + 1.0, y + ah + 0.18, az + 0.7), 0.5, 0.5, 12, true)
+    }
+}
+
+fn City.water_tank(mut c: City, x: f32, y: f32, z: f32) {
+    c.mesh.tex(L_METAL, 8, 0xff505058)
+    for k in 0..4 {
+        let dx: f32 = if k % 2 == 0 { -1.1 } else { 1.1 }
+        let dz: f32 = if k < 2 { -1.1 } else { 1.1 }
+        c.mesh.tube(v3(x + dx, y, z + dz), v3(x + dx * 0.9, y + 3.0, z + dz * 0.9), 0.1, 0.1, 6, false)
+    }
+    c.mesh.aabb(v3(x - 1.5, y + 2.9, z - 1.5), v3(x + 1.5, y + 3.05, z + 1.5), ALL)
+    c.mesh.tex(L_BARK, 14, 0xffa89888)
+    c.mesh.tube(v3(x, y + 3.05, z), v3(x, y + 6.2, z), 1.55, 1.5, 18, false)
+    c.mesh.tex(L_METAL, 8, 0xff707478)
+    c.mesh.tube(v3(x, y + 6.2, z), v3(x, y + 7.3, z), 1.7, 0.05, 18, false)
+}
+
+const NAMES: [str; 24] = [
+    "DINER", "BAR", "LIQUOR", "NOODLES", "PAWN", "TATTOO", "RECORDS", "CAFE", "PIZZA", "BOOKS", "OPEN 24H", "ARCADE",
+    "LAUNDRY", "TACOS", "JAZZ", "GUITARS", "FLORIST", "BARBER", "DELI", "OYSTERS", "CINEMA", "BILLIARDS", "OPTICS", "PHO",
+]
+const HOTELS: [str; 8] = ["CORAL", "THE MIRAMAR", "VERMILION", "AZURE", "PALOMA", "SOLANA", "REGENT", "THE TIDES"]
+
+fn neon(k: u32) -> V3 {
+    match k % 7 {
+        0 => v3(1.0, 0.16, 0.12), 1 => v3(1.0, 0.22, 0.55), 2 => v3(0.15, 0.75, 1.0), 3 => v3(1.0, 0.62, 0.18),
+        4 => v3(0.25, 1.0, 0.55), 5 => v3(0.6, 0.32, 1.0), _ => v3(1.0, 0.92, 0.78),
+    }
+}
+
+/// Glass shopfronts, awnings and signs along one side of a building.
+fn City.shops(mut c: City, b: Box2, k: u32, gh: f32, busy: f32) {
+    let (o, r, n, w) = side(b, k)
+    let up = v3(0.0, 1.0, 0.0)
+    let count = fmax(floorf(w / 6.5), 1.0)
+    let sw = w / count
+    for i in 0..count.to_u32() {
+        let seed = c.rng.pick(250)
+        let a = o.mad(r, i.to_f32() * sw)
+        c.mesh.set(mat4b(M_SHOP, seed, 0, 0), 0xffffffff)
+        let q = a.mad(up, 0.12)
+        c.mesh.quad_uv(q, q.mad(r, sw), q.mad(r, sw).mad(up, gh - 0.12), q.mad(up, gh - 0.12), 0.0, 0.0, sw, gh - 0.12)
+        // Piers between units.
+        c.mesh.tex(L_STONE, 8, 0xff9c9890)
+        let pc = a.mad(n, 0.12)
+        let yaw = atan2f(n.x, n.z)
+        c.mesh.obox(pc, yaw, 0.7, gh, 0.34, NO_BASE)
+        let mid = a.mad(r, sw * 0.5)
+        let warm = v3(1.0, 0.72, 0.42)
+        let open = c.rng.f() < busy
+        if open {
+            c.light(mid.mad(n, 1.3).mad(up, 2.6), warm.scale(9.0), 13.0)
+        }
+        let style = c.rng.pick(4)
+        if style < 2 {
+            // Sloped canvas awning with a valance.
+            let tone = c.rng.pick(6)
+            let col: u32 = match tone { 0 => 0xff2a2a8c, 1 => 0xff3c5a2c, 2 => 0xff5c3a24, 3 => 0xff30343a, 4 => 0xff4668b4, _ => 0xffb4b8bc }
+            c.mesh.tex(L_STUCCO, 12, col)
+            let p0 = a.mad(r, 0.5).mad(up, 3.35).mad(n, 0.05)
+            let p1 = a.mad(r, sw - 0.5).mad(up, 3.35).mad(n, 0.05)
+            let e0 = p0.mad(n, 1.5).mad(up, -0.7)
+            let e1 = p1.mad(n, 1.5).mad(up, -0.7)
+            c.mesh.quad(e0, e1, p1, p0)
+            c.mesh.quad(p0, p1, e1, e0)
+            c.mesh.quad(e0.mad(up, -0.25), e1.mad(up, -0.25), e1, e0)
+        }
+        if open && c.rng.f() < 0.75 {
+            let col = neon(c.rng.next())
+            let word = NAMES[c.rng.pick(24).to_u64()]
+            let th: f32 = 0.62
+            let tw = text_width(word) * th / 6.0
+            if tw < sw - 0.8 {
+                let y: f32 = 3.62
+                c.mesh.tex(L_METAL, 10, 0xff2c2a2a)
+                let bc = mid.mad(n, 0.16).mad(up, y - 0.18)
+                c.mesh.obox(bc, yaw, tw + 0.6, th + 0.36, 0.2, ALL)
+                c.mesh.set(mat4b(M_TEXT, 120, 1, c.rng.pick(256)), rgba(col.x, col.y, col.z, 1.0))
+                c.mesh.text(word, mid.mad(r, -tw * 0.5).mad(n, 0.285).mad(up, y), r, up, th)
+                c.light(mid.mad(n, 1.2).mad(up, y), col.scale(7.0), 12.0)
+            }
+        }
+        if open && c.rng.f() < 0.22 {
+            // A blade sign hung out over the pavement.
+            let col = neon(c.rng.next())
+            let word = NAMES[c.rng.pick(24).to_u64()]
+            let bytes: [u8] = word
+            let lh: f32 = 0.55
+            let total = bytes.len().to_f32() * (lh + 0.16)
+            let at = a.mad(r, 0.4).mad(n, 1.0)
+            c.mesh.tex(L_METAL, 10, 0xff262428)
+            c.mesh.obox(at.mad(up, gh + 0.3), yaw, 0.16, total + 0.4, 1.0, ALL)
+            c.mesh.set(mat4b(M_TEXT, 130, 1, c.rng.pick(256)), rgba(col.x, col.y, col.z, 1.0))
+            let y = gh + 0.3 + total - lh + 0.12
+            for ch in 0..bytes.len() {
+                if bytes[ch] != ' ' {
+                    let one = word[ch..ch + 1]
+                    let gw = 4.0 * lh / 6.0
+                    c.mesh.text(one, at.mad(r, 0.1).mad(n, gw * 0.5).mad(up, y), n.scale(-1.0), up, lh)
+                    c.mesh.text(one, at.mad(r, -0.1).mad(n, -gw * 0.5).mad(up, y), n, up, lh)
+                }
+                y -= lh + 0.16
+            }
+            c.light(at.mad(up, gh + 1.0 + total * 0.5), col.scale(16.0), 18.0)
+        }
+    }
+}
+
+/// Iron fire escape down one side.
+fn City.fire_escape(mut c: City, b: Box2, k: u32, y0: f32, floors: u32, fh: f32) {
+    let (o, r, n, w) = side(b, k)
+    let up = v3(0.0, 1.0, 0.0)
+    let yaw = atan2f(n.x, n.z)
+    let mid = o.mad(r, c.rng.range(3.0, fmax(w - 3.0, 3.1)))
+    c.mesh.tex(L_METAL, 10, 0xff34302e)
+    for f in 0..floors {
+        let y = y0 + f.to_f32() * fh + 0.35
+        let p = mid.mad(n, 0.6).mad(up, y)
+        c.mesh.obox(p, yaw, 4.4, 0.06, 1.15, ALL)
+        c.mesh.obox(p.mad(n, 0.56).mad(up, 0.95), yaw, 4.4, 0.05, 0.05, ALL)
+        c.mesh.obox(p.mad(n, 0.56).mad(up, 0.5), yaw, 4.4, 0.03, 0.03, ALL)
+        for s in 0..12 {
+            c.mesh.obox(p.mad(n, 0.56).mad(r, -2.2 + s.to_f32() * 0.4), yaw, 0.03, 0.97, 0.03, 51)
+        }
+        if f + 1 < floors {
+            let s0 = p.mad(r, -1.7).mad(n, 0.2)
+            let s1 = p.mad(r, 1.5).mad(n, 0.2).mad(up, fh)
+            c.mesh.tube(s0, s1, 0.04, 0.04, 4, false)
+            c.mesh.tube(s0.mad(n, -0.55), s1.mad(n, -0.55), 0.04, 0.04, 4, false)
+            for t in 0..9 {
+                let q = s0.lerp(s1, (t.to_f32() + 0.5) / 9.0).mad(n, -0.27)
+                c.mesh.obox(q, yaw, 0.2, 0.03, 0.55, ALL)
+            }
+        }
+    }
+}
+
+fn tint_of(style: u32, k: f32) -> u32 {
+    if style == S_BRICKS {
+        if k < 0.35 { return rgba(0.74, 0.36, 0.26, 1.0) }
+        if k < 0.6 { return rgba(0.60, 0.40, 0.31, 1.0) }
+        if k < 0.8 { return rgba(0.80, 0.62, 0.45, 1.0) }
+        return rgba(0.42, 0.28, 0.25, 1.0)
+    }
+    if style == S_HOTEL {
+        if k < 0.2 { return rgba(0.98, 0.72, 0.66, 1.0) }
+        if k < 0.4 { return rgba(0.66, 0.86, 0.82, 1.0) }
+        if k < 0.6 { return rgba(0.98, 0.90, 0.70, 1.0) }
+        if k < 0.8 { return rgba(0.94, 0.93, 0.90, 1.0) }
+        return rgba(0.74, 0.78, 0.94, 1.0)
+    }
+    if style == S_DECO { return rgba(0.90 - k * 0.14, 0.84 - k * 0.12, 0.74 - k * 0.06, 1.0) }
+    if style == S_GLASS { return rgba(0.34 + k * 0.2, 0.40 + k * 0.16, 0.45 + k * 0.12, 1.0) }
+    let g = 0.62 + k * 0.28
+    rgba(g, g * 0.985, g * 0.95, 1.0)
+}
+
+/// One building on a lot. `street` bits say which sides face a street.
+fn City.building(mut c: City, b: Box2, h: f32, style: u32, street: u32, busy: f32) {
+    let seed = c.rng.pick(256)
+    let tint = tint_of(style, c.rng.f())
+    let trim_layer = if style == S_HOTEL { L_STUCCO } else if style == S_BRICKS || style == S_DECO { L_STONE } else { L_CONCRETE }
+    let trim = if style == S_HOTEL { tint } else { 0xffb8b4ac }
+    let gh: f32 = 4.7
+    let fh = floor_of(style)
+    let top = gh + fmax(floorf((h - gh) / fh), 1.0) * fh
+    c.solid(b.x0, b.z0, b.x1, b.z1, top)
+    // Ground floor.
+    for k in 0..4 {
+        if street & (1 << k.to_u32()) != 0 {
+            c.shops(b, k.to_u32(), gh, busy)
+        } else {
+            let (o, r, _, w) = side(b, k.to_u32())
+            c.mesh.tex(if style == S_BRICKS { L_BRICK } else { L_CONCRETE }, 8, if style == S_BRICKS { tint } else { 0xffa8a49e })
+            let up = v3(0.0, gh, 0.0)
+            c.mesh.quad(o, o.mad(r, w), o.mad(r, w).add(up), o.add(up))
+        }
+    }
+    c.mesh.tex(trim_layer, 8, trim)
+    c.band(b, gh - 0.05, 0.45, 0.28)
+    let cur = b
+    let y = gh + 0.4
+    if top > 60.0 && style != S_RIBBON {
+        // Setbacks step the tower in as it climbs.
+        let tiers = 2 + c.rng.pick(2)
+        for t in 0..tiers {
+            let y1 = if t + 1 == tiers { top } else { gh + 0.4 + floorf((top - gh) * (0.42 + t.to_f32() * 0.27) / fh) * fh }
+            c.walls(cur, y, y1, style, tint, seed)
+            c.mesh.tex(trim_layer, 8, trim)
+            c.band(cur, y1 - 0.1, 0.6, 0.2)
+            if t + 1 < tiers {
+                c.mesh.tex(L_GRAVEL, 5, 0xffa8a8ac)
+                c.mesh.quad(v3(cur.x0, y1 + 0.5, cur.z1), v3(cur.x1, y1 + 0.5, cur.z1), v3(cur.x1, y1 + 0.5, cur.z0), v3(cur.x0, y1 + 0.5, cur.z0))
+                let s = (cur.x1 - cur.x0) * 0.12
+                let sz = (cur.z1 - cur.z0) * 0.12
+                cur = Box2 { x0: cur.x0 + s, x1: cur.x1 - s, z0: cur.z0 + sz, z1: cur.z1 - sz, h: 0.0 }
+                y = y1 + 0.5
+            }
+        }
+    } else {
+        c.walls(cur, y, top, style, tint, seed)
+        c.mesh.tex(trim_layer, 8, trim)
+        if style == S_BRICKS || style == S_DECO {
+            c.band(b, top - 0.5, 0.35, 0.25)
+            c.band(b, top - 0.15, 0.4, 0.5)
+        } else {
+            c.band(b, top - 0.2, 0.5, 0.12)
+        }
+    }
+    if style == S_HOTEL {
+        // Eyebrows over every floor and a vertical fin with the hotel's name in neon.
+        let f = y + fh
+        while f < top - 1.0 {
+            c.mesh.tex(L_STUCCO, 8, tint)
+            c.band(b, f - 0.32, 0.14, 0.7)
+            f += fh
+        }
+        for k in 0..4 {
+            if street & (1 << k.to_u32()) != 0 {
+                let (o, r, n, w) = side(b, k.to_u32())
+                let up = v3(0.0, 1.0, 0.0)
+                let yaw = atan2f(n.x, n.z)
+                let mid = o.mad(r, w * 0.5)
+                let col = neon(c.rng.next())
+                c.mesh.tex(L_STUCCO, 8, 0xfff0ece8)
+                c.mesh.obox(mid.mad(n, 0.5).mad(up, gh + 0.4), yaw, 2.2, top - gh + 3.2, 1.3, NO_BASE)
+                c.mesh.set(mat4b(M_GLOW, 110, 1, 0), rgba(col.x, col.y, col.z, 1.0))
+                for e in 0..2 {
+                    let sx: f32 = if e == 0 { -1.16 } else { 1.16 }
+                    c.mesh.obox(mid.mad(n, 1.0).mad(r, sx).mad(up, gh + 0.6), yaw, 0.08, top - gh + 2.8, 0.08, ALL)
+                }
+                c.mesh.obox(mid.mad(n, 0.75).mad(up, gh - 0.1), yaw, w - 0.6, 0.09, 0.09, ALL)
+                let word = HOTELS[c.rng.pick(8).to_u64()]
+                let bytes: [u8] = word
+                let lh = fmin((top - gh + 2.0) / bytes.len().to_f32() - 0.25, 1.5)
+                let yy = top + 2.9 - lh
+                for ch in 0..bytes.len() {
+                    if bytes[ch] != ' ' {
+                        c.mesh.set(mat4b(M_TEXT, 150, 1, 0), rgba(col.x, col.y, col.z, 1.0))
+                        let gw = 4.0 * lh / 6.0
+                        c.mesh.text(word[ch..ch + 1], mid.mad(r, -gw * 0.5).mad(n, 1.17).mad(up, yy), r, up, lh)
+                    }
+                    yy -= lh + 0.25
+                }
+                let ly = gh + 2.0
+                while ly < top + 2.0 {
+                    c.light(mid.mad(n, 3.0).mad(up, ly), col.scale(26.0), 24.0)
+                    ly += 5.0
+                }
+            }
+        }
+    }
+    c.roof(cur, top, trim, trim_layer)
+    if style == S_BRICKS {
+        let floors = ((top - gh) / fh).to_u32()
+        for k in 0..4 {
+            if street & (1 << k.to_u32()) != 0 && c.rng.f() < 0.55 && floors > 1 {
+                c.fire_escape(b, k.to_u32(), gh + 0.4, floors, fh)
+            }
+        }
+        if c.rng.f() < 0.5 { c.water_tank((b.x0 + b.x1) * 0.5, top, (b.z0 + b.z1) * 0.5) }
+    }
+    if top > 70.0 {
+        let mx = (cur.x0 + cur.x1) * 0.5
+        let mz = (cur.z0 + cur.z1) * 0.5
+        c.mesh.tex(L_METAL, 8, 0xffb0b4b8)
+        let mast = c.rng.range(8.0, 22.0)
+        c.mesh.tube(v3(mx, top, mz), v3(mx, top + mast, mz), 0.35, 0.08, 8, false)
+        c.mesh.set(mat4b(M_GLOW, 220, 3, seed), 0xff2020ff)
+        c.mesh.ball(v3(mx, top + mast, mz), 0.35, 0.35, 0.35, 8)
+        if c.rng.f() < 0.7 {
+            // Crown lighting.
+            let col = neon(c.rng.next())
+            c.mesh.set(mat4b(M_GLOW, 70, 1, 0), rgba(col.x, col.y, col.z, 1.0))
+            c.band(cur, top + 0.3, 0.25, 0.26)
+        }
+    }
+    // Giant screens and painted ads on blind sides of mid-rises.
+    if top > 18.0 && top < 60.0 && c.rng.f() < 0.45 {
+        for k in 0..4 {
+            if street & (1 << k.to_u32()) != 0 && c.rng.f() < 0.5 {
+                let (o, r, n, w) = side(b, k.to_u32())
+                let up = v3(0.0, 1.0, 0.0)
+                let aw = fmin(w * 0.6, 11.0)
+                let ah = aw * 0.62
+                let p = o.mad(r, (w - aw) * 0.5).mad(n, 0.45).mad(up, gh + 1.6)
+                c.mesh.tex(L_METAL, 8, 0xff202024)
+                c.mesh.obox(p.mad(r, aw * 0.5).mad(up, -0.2), atan2f(n.x, n.z), aw + 0.4, ah + 0.4, 0.3, ALL)
+                let q = p.mad(n, 0.17)
+                c.mesh.set(mat4b(M_AD, c.rng.pick(256), 0, 0), 0xffffffff)
+                c.mesh.quad_uv(q, q.mad(r, aw), q.mad(r, aw).mad(up, ah), q.mad(up, ah), 0.0, 0.0, 1.0, 1.0)
+                c.light(q.mad(r, aw * 0.5).mad(n, 4.0).mad(up, ah * 0.4), v3(0.55, 0.62, 1.0).scale(34.0), 26.0)
+            }
+        }
+    }
+}
+
+// ── blocks ──────────────────────────────────────────────────────────────────────────────────────
+
+fn City.sidewalk(mut c: City, x0: f32, z0: f32, x1: f32, z1: f32) {
+    c.mesh.set(mat4b(M_WALK, 0, 0, 0), 0xffffffff)
+    // Chamfered corners keep the kerb line soft at junctions.
+    let r: f32 = 2.2
+    let y = v3(0.0, CURB, 0.0)
+    let p: [V3; 8] = [
+        v3(x0 + r, 0.0, z1), v3(x1 - r, 0.0, z1), v3(x1, 0.0, z1 - r), v3(x1, 0.0, z0 + r),
+        v3(x1 - r, 0.0, z0), v3(x0 + r, 0.0, z0), v3(x0, 0.0, z0 + r), v3(x0, 0.0, z1 - r),
+    ]
+    let n = v3(0.0, 1.0, 0.0)
+    let i0 = c.mesh.vert(p[0].add(y), n, 0.0, 0.0)
+    for k in 1..8 { let _ = c.mesh.vert(p[k].add(y), n, 0.0, 0.0) }
+    for k in 1..7 { c.mesh.tri(i0, i0 + k.to_u32(), i0 + k.to_u32() + 1) }
+    c.mesh.set(mat4b(M_WALK, 1, 0, 0), 0xffffffff)
+    for k in 0..8 {
+        let a = p[k]
+        let b = p[(k + 1) % 8]
+        c.mesh.quad(a, b, b.add(y), a.add(y))
+    }
+}
+
+fn City.lamp(mut c: City, x: f32, z: f32, yaw: f32, warm: bool) {
+    c.prop(P_LAMP, x, CURB, z, yaw, 1.0)
+    let col = if warm { v3(1.0, 0.60, 0.28) } else { v3(0.86, 0.92, 1.0) }
+    c.light(v3(x + sinf(yaw) * 2.6, 7.35, z + cosf(yaw) * 2.6), col.scale(52.0), 27.0)
+}
+
+/// Lamps, trees and street furniture along the four kerbs of a block.
+fn City.furniture(mut c: City, x0: f32, z0: f32, x1: f32, z1: f32, bi: u32, bj: u32) {
+    let warm = (bi + bj) % 3 != 0
+    let palms = bj + 1 >= NZ
+    for k in 0..4 {
+        let (o, r, n, w) = side(Box2 { x0, z0, x1, z1, h: 0.0 }, k.to_u32())
+        let yaw = atan2f(n.x, n.z)
+        let lamps: u32 = if w > 60.0 { 3 } else { 2 }
+        for i in 0..lamps {
+            let t = (i.to_f32() + 0.5) / lamps.to_f32() * w
+            let p = o.mad(r, t).mad(n, -0.7)
+            c.lamp(p.x, p.z, yaw, warm)
+        }
+        let t: f32 = 7.0
+        while t < w - 7.0 {
+            let p = o.mad(r, t).mad(n, -1.0)
+            let near_lamp = false
+            for i in 0..lamps {
+                if absf((i.to_f32() + 0.5) / lamps.to_f32() * w - t) < 2.4 { near_lamp = true }
+            }
+            if !near_lamp {
+                let roll = c.rng.f()
+                if roll < 0.46 {
+                    let s = c.rng.range(0.8, 1.2)
+                    let a = c.rng.range(0.0, TAU)
+                    c.prop(if palms { P_PALM } else { P_TREE }, p.x, CURB, p.z, a, s)
+                } else if roll < 0.54 {
+                    c.prop(P_HYDRANT, p.x, CURB, p.z, yaw, 1.0)
+                } else if roll < 0.64 {
+                    c.prop(P_BIN, p.x, CURB, p.z, yaw, 1.0)
+                } else if roll < 0.72 {
+                    c.prop(P_NEWS, p.x, CURB, p.z, yaw, 1.0)
+                } else if roll < 0.80 {
+                    c.prop(P_BENCH, p.x, CURB, p.z, yaw + PI, 1.0)
+                } else if roll < 0.84 && w > 60.0 {
+                    c.prop(P_SHELTER, p.x - n.x * 0.6, CURB, p.z - n.z * 0.6, yaw, 1.0)
+                    t += 3.0
+                }
+            }
+            t += c.rng.range(5.0, 8.5)
+        }
+    }
+    // Signals stand at the far right of each approach.
+    let e: f32 = 1.1
+    c.prop(P_SIGNAL, x0 + e, CURB, z0 + e, -PI * 0.5, 1.0)
+    c.prop(P_SIGNAL, x1 - e, CURB, z1 - e, PI * 0.5, 1.0)
+    c.prop(P_SIGNAL, x1 - e, CURB, z0 + e, PI, 1.0)
+    c.prop(P_SIGNAL, x0 + e, CURB, z1 - e, 0.0, 1.0)
+}
+
+fn City.park(mut c: City, x0: f32, z0: f32, x1: f32, z1: f32) {
+    c.mesh.tex(L_GRASS, 6, 0xffffffff)
+    let y: f32 = CURB + 0.05
+    c.mesh.quad(v3(x0, y, z1), v3(x1, y, z1), v3(x1, y, z0), v3(x0, y, z0))
+    c.mesh.tex(L_PAVER, 5, 0xffd8d0c4)
+    let mx = (x0 + x1) * 0.5
+    let mz = (z0 + z1) * 0.5
+    c.mesh.quad(v3(x0, y + 0.02, mz + 2.0), v3(x1, y + 0.02, mz + 2.0), v3(x1, y + 0.02, mz - 2.0), v3(x0, y + 0.02, mz - 2.0))
+    c.mesh.quad(v3(mx - 2.0, y + 0.03, z1), v3(mx + 2.0, y + 0.03, z1), v3(mx + 2.0, y + 0.03, z0), v3(mx - 2.0, y + 0.03, z0))
+    // Fountain.
+    c.mesh.tex(L_STONE, 10, 0xffd8d4cc)
+    c.mesh.tube(v3(mx, y, mz), v3(mx, y + 0.65, mz), 5.4, 5.2, 36, true)
+    c.mesh.tube(v3(mx, y + 0.65, mz), v3(mx, y + 2.1, mz), 0.6, 0.35, 16, false)
+    c.mesh.tube(v3(mx, y + 2.0, mz), v3(mx, y + 2.3, mz), 0.4, 1.7, 24, true)
+    c.mesh.set(mat4b(M_GLOW, 40, 1, 0), rgba(0.4, 0.8, 1.0, 1.0))
+    c.mesh.tube(v3(mx, y + 0.66, mz), v3(mx, y + 0.70, mz), 5.0, 5.0, 36, true)
+    c.light(v3(mx, 2.0, mz), v3(0.3, 0.7, 1.0).scale(30.0), 18.0)
+    c.boxes.push(Box2 { x0: mx - 4.4, z0: mz - 4.4, x1: mx + 4.4, z1: mz + 4.4, h: 2.0 })
+    for _ in 0..26 {
+        let x = c.rng.range(x0 + 2.0, x1 - 2.0)
+        let z = c.rng.range(z0 + 2.0, z1 - 2.0)
+        if absf(x - mx) > 4.0 && absf(z - mz) > 4.0 {
+            let s = c.rng.range(0.9, 1.5)
+            let a = c.rng.range(0.0, TAU)
+            c.prop(if c.rng.f() < 0.75 { P_TREE } else { P_BUSH }, x, y, z, a, s)
+        }
+    }
+    for k in 0..8 {
+        let t = (k.to_f32() + 0.5) / 8.0
+        c.prop(P_BENCH, mix(x0, x1, t), y, mz + 2.8, PI, 1.0)
+        if k % 2 == 0 {
+            let lx = mix(x0, x1, t) + 4.0
+            c.prop(P_LAMP, lx, y, mz - 2.8, 0.0, 0.62)
+            c.light(v3(lx, 4.4, mz - 1.2), v3(1.0, 0.74, 0.44).scale(26.0), 19.0)
+        }
+    }
+}
+
+fn City.alley(mut c: City, x: f32, z0: f32, z1: f32) {
+    let z = c.rng.range(z0 + 5.0, z1 - 5.0)
+    c.prop(P_DUMPSTER, x, CURB, z, PI * 0.5, 1.0)
+    c.light(v3(x, 3.6, z), v3(1.0, 0.85, 0.62).scale(12.0), 13.0)
+}
+
+/// Fills one block and records its chunk.
+pub fn City.block(mut c: City, bi: u32, bj: u32) {
+    let first = c.mesh.i.len().to_u32()
+    let p0 = c.props.len().to_u32()
+    let x0 = bi.to_f32() * PX + RW
+    let x1 = (bi + 1).to_f32() * PX - RW
+    let z0 = bj.to_f32() * PZ + RW
+    let z1 = (bj + 1).to_f32() * PZ - RW
+    c.sidewalk(x0, z0, x1, z1)
+    c.furniture(x0, z0, x1, z1, bi, bj)
+    let a0 = x0 + WALK
+    let a1 = x1 - WALK
+    let b0 = z0 + WALK
+    let b1 = z1 - WALK
+    let tall: f32 = 0.0
+    if bi == 5 && bj == 3 {
+        c.park(a0, b0, a1, b1)
+    } else {
+        let dx = (bi.to_f32() - 2.6) / 2.4
+        let dz = (bj.to_f32() - 1.8) / 1.7
+        let core = expf(-(dx * dx + dz * dz))
+        let row = bj + 1 == NZ
+        // Lots: two rows back to back, split by an alley.
+        let mz = (b0 + b1) * 0.5
+        for rowk in 0..2 {
+            let z_lo = if rowk == 0 { b0 } else { mz + 2.2 }
+            let z_hi = if rowk == 0 { mz - 2.2 } else { b1 }
+            let x = a0
+            while x < a1 - 6.0 {
+                let w = if core > 0.55 { c.rng.range(22.0, 34.0) } else { c.rng.range(11.0, 22.0) }
+                if a1 - x - w < 9.0 { w = a1 - x }
+                let roll = c.rng.f()
+                let style = if row && rowk == 1 { S_HOTEL } else if core > 0.5 {
+                    if roll < 0.36 { S_GLASS } else if roll < 0.62 { S_DECO } else if roll < 0.82 { S_GRID } else { S_RIBBON }
+                } else if core > 0.2 {
+                    if roll < 0.34 { S_BRICKS } else if roll < 0.55 { S_GRID } else if roll < 0.75 { S_RIBBON } else { S_DECO }
+                } else {
+                    if roll < 0.70 { S_BRICKS } else if roll < 0.88 { S_GRID } else { S_HOTEL }
+                }
+                let h = if style == S_HOTEL { c.rng.range(13.0, 27.0) }
+                    else if core > 0.5 { c.rng.range(42.0, 70.0) + core * c.rng.range(0.0, 70.0) }
+                    else { c.rng.range(12.0, 24.0) + core * c.rng.range(10.0, 40.0) }
+                let street: u32 = if rowk == 0 { 4 } else { 1 }
+                if x <= a0 + 0.1 { street = street | 8 }
+                if x + w >= a1 - 0.1 { street = street | 2 }
+                let gap: f32 = if x + w < a1 - 1.0 && c.rng.f() < 0.3 { 2.8 } else { 0.0 }
+                let busy: f32 = if row { 0.9 } else { 0.62 + core * 0.2 }
+                c.building(Box2 { x0: x, z0: z_lo, x1: x + w - gap, z1: z_hi, h }, h, style, street, busy)
+                if gap > 0.0 { c.alley(x + w - gap * 0.5, z_lo, z_hi) }
+                tall = fmax(tall, h)
+                x += w
+            }
+        }
+    }
+    c.chunks.push(Chunk {
+        first, count: c.mesh.i.len().to_u32() - first,
+        lo: v3(x0 - 2.0, 0.0, z0 - 2.0), hi: v3(x1 + 2.0, tall + 26.0, z1 + 2.0),
+        p0, p1: c.props.len().to_u32(),
+    })
+}
+
+/// The road plane, the seafront, the ocean and the towers that close off the horizon.
+pub fn City.edges(mut c: City) {
+    let first = c.mesh.i.len().to_u32()
+    let p0 = c.props.len().to_u32()
+    c.mesh.set(mat4b(M_ROAD, 0, 0, 0), 0xffffffff)
+    let e: f32 = RW
+    // Tiled so vertex attributes stay precise far from the origin.
+    for j in 0..NZ + 1 {
+        for i in 0..NX + 1 {
+            let x0 = if i == 0 { -e } else { (i.to_f32() - 0.5) * PX }
+            let x1 = if i == NX { X_MAX + e } else { (i.to_f32() + 0.5) * PX }
+            let z0 = if j == 0 { -e } else { (j.to_f32() - 0.5) * PZ }
+            let z1 = if j == NZ { Z_MAX + e } else { (j.to_f32() + 0.5) * PZ }
+            c.mesh.quad(v3(x0, 0.0, z1), v3(x1, 0.0, z1), v3(x1, 0.0, z0), v3(x0, 0.0, z0))
+        }
+    }
+    // Promenade, sea wall, beach and water.
+    let pz = Z_MAX + RW
+    c.sidewalk(-8.0, pz, X_MAX + 8.0, pz + 11.0)
+    c.mesh.tex(L_STUCCO, 8, 0xfff0e8dc)
+    let wx: f32 = -8.0
+    while wx < X_MAX + 8.0 {
+        c.mesh.aabb(v3(wx, CURB, pz + 10.2), v3(wx + 7.4, 1.0, pz + 10.75), NO_BASE)
+        c.mesh.aabb(v3(wx + 7.4, CURB, pz + 10.1), v3(wx + 8.0, 1.25, pz + 10.85), NO_BASE)
+        wx += 8.0
+    }
+    c.boxes.push(Box2 { x0: -20.0, z0: pz + 10.2, x1: X_MAX + 20.0, z1: pz + 14.0, h: 1.0 })
+    c.mesh.tex(L_SAND, 3, 0xffffffff)
+    c.mesh.quad(v3(-300.0, -1.9, SEA_Z + 14.0), v3(X_MAX + 300.0, -1.9, SEA_Z + 14.0), v3(X_MAX + 300.0, 0.1, pz + 11.0), v3(-300.0, 0.1, pz + 11.0))
+    c.mesh.set(mat4b(M_SEA, 0, 0, 0), 0xffffffff)
+    c.mesh.quad(v3(-2600.0, -0.9, 3000.0), v3(3300.0, -0.9, 3000.0), v3(3300.0, -0.9, SEA_Z), v3(-2600.0, -0.9, SEA_Z))
+    let t: f32 = 5.0
+    while t < X_MAX {
+        let s = c.rng.range(0.9, 1.35)
+        let a = c.rng.range(0.0, TAU)
+        c.prop(P_PALM, t, CURB, pz + 1.6, a, s)
+        if (t / 12.0).to_u32() % 2 == 0 { c.lamp(t + 6.0, pz + 0.7, PI, true) } else { c.prop(P_BENCH, t + 6.0, CURB, pz + 8.6, 0.0, 1.0) }
+        t += 12.0
+    }
+    // Outer ring: three sides of solid city, so streets end in walls rather than in nothing.
+    for k in 0..3 {
+        let len = if k == 0 { X_MAX + 100.0 } else { Z_MAX + 60.0 }
+        let s: f32 = 0.0
+        while s < len {
+            let w = c.rng.range(24.0, 44.0)
+            let d = c.rng.range(26.0, 40.0)
+            let h = c.rng.range(22.0, 95.0)
+            let g = RW + WALK
+            let b = if k == 0 {
+                Box2 { x0: s - 50.0, x1: s - 50.0 + w, z0: -g - d, z1: -g, h }
+            } else if k == 1 {
+                Box2 { x0: -g - d, x1: -g, z0: s - 12.0, z1: s - 12.0 + w, h }
+            } else {
+                Box2 { x0: X_MAX + g, x1: X_MAX + g + d, z0: s - 12.0, z1: s - 12.0 + w, h }
+            }
+            if !(k > 0 && b.z1 > Z_MAX + 24.0) {
+                let roll = c.rng.pick(5)
+                let style = match roll { 0 => S_GLASS, 1 => S_GRID, 2 => S_DECO, 3 => S_RIBBON, _ => S_BRICKS }
+                let street: u32 = if k == 0 { 1 } else if k == 1 { 2 } else { 8 }
+                c.building(b, h, style, street, 0.5)
+            }
+            s += w
+        }
+    }
+    c.mesh.set(mat4b(M_WALK, 0, 0, 0), 0xffffffff)
+    let g = RW + WALK
+    let y = v3(0.0, CURB, 0.0)
+    c.mesh.quad(v3(-g, 0.0, -RW).add(y), v3(X_MAX + g, 0.0, -RW).add(y), v3(X_MAX + g, 0.0, -g).add(y), v3(-g, 0.0, -g).add(y))
+    c.mesh.quad(v3(-g, 0.0, Z_MAX + 20.0).add(y), v3(-RW, 0.0, Z_MAX + 20.0).add(y), v3(-RW, 0.0, -RW).add(y), v3(-g, 0.0, -RW).add(y))
+    c.mesh.quad(v3(X_MAX + RW, 0.0, Z_MAX + 20.0).add(y), v3(X_MAX + g, 0.0, Z_MAX + 20.0).add(y), v3(X_MAX + g, 0.0, -RW).add(y), v3(X_MAX + RW, 0.0, -RW).add(y))
+    for i in 0..22 {
+        c.lamp(i.to_f32() * 32.0 + 8.0, -RW - 0.7, 0.0, i % 2 == 0)
+        if i < 14 {
+            c.lamp(-RW - 0.7, i.to_f32() * 32.0 + 8.0, PI * 0.5, i % 2 == 0)
+            c.lamp(X_MAX + RW + 0.7, i.to_f32() * 32.0 + 8.0, -PI * 0.5, i % 2 == 0)
+        }
+    }
+    c.chunks.push(Chunk {
+        first, count: c.mesh.i.len().to_u32() - first, lo: v3(-3000.0, -3.0, -100.0), hi: v3(4000.0, 140.0, 4000.0),
+        p0, p1: c.props.len().to_u32(),
+    })
+}

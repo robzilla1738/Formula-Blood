@@ -1,0 +1,566 @@
+/// Frame construction: sky model, visibility, and the order of GPU passes.
+namespace vermilion
+
+const TX_ALB: u32 = 1
+const TX_DET: u32 = 2
+const TX_INST: u32 = 3
+const TX_SHADOW: u32 = 4
+const TX_GRID: u32 = 5
+const TX_GDIR: u32 = 6
+const TX_ENV: u32 = 7
+const TX_REFL: u32 = 8
+const TX_FONT: u32 = 9
+const TX_HDR: u32 = 10
+const TX_Z: u32 = 11
+const TX_AIR: u32 = 12
+const TX_BLOOM: u32 = 13
+const TX_LDR: u32 = 19
+const TX_RZ: u32 = 20
+const TX_CZ: u32 = 21
+const TX_NOCUBE: u32 = 30
+const TX_NO2D: u32 = 31
+
+const PR_WORLD: u32 = 1
+const PR_PROP: u32 = 2
+const PR_ZWORLD: u32 = 3
+const PR_ZPROP: u32 = 4
+const PR_SKY: u32 = 5
+const PR_AIR: u32 = 6
+const PR_DOWN: u32 = 7
+const PR_UP: u32 = 8
+const PR_FINAL: u32 = 9
+const PR_FXAA: u32 = 10
+const PR_RAIN: u32 = 11
+const PR_SPRITE: u32 = 12
+
+const FB_MS: u32 = 1
+const FB_HDR: u32 = 2
+const FB_REFL: u32 = 3
+const FB_AIR: u32 = 4
+const FB_BLOOM: u32 = 5
+const FB_LDR: u32 = 11
+const FB_SH0: u32 = 12
+const FB_SH1: u32 = 13
+const FB_CUBE: u32 = 14
+
+const UB_FRAME: u32 = 50
+const UB_VIEW: u32 = 51
+
+const OPAQUE: u32 = 7
+
+@derive(Copy)
+pub struct Cam { pub p: V3, pub f: V3, pub up: V3, pub fov: f32 }
+
+@derive(Copy)
+pub struct Dyn { pub p: V3, pub r: f32, pub d: V3, pub cone: f32, pub c: V3 }
+
+@derive(Copy)
+pub struct Sky {
+    pub hour: f32, pub sun: V3, pub night: f32, pub key: V3, pub keyc: V3, pub zen: V3, pub hor: V3,
+    pub amb: f32, pub exp: f32, pub fog: f32, pub lamp: f32, pub cloud: f32, pub wet: f32, pub rain: f32,
+}
+
+@derive(Copy)
+pub struct Look { pub speed: f32 = 0.0, pub fade: f32 = 0.0, pub grey: f32 = 0.0, pub hurt: f32 = 0.0 }
+
+/// A run of instances to draw from one index range.
+@derive(Copy)
+pub struct Batch { pub r: Range, pub base: u32, pub n: u32 }
+
+pub struct Render {
+    pub g: Gfx
+    pub mobile: bool
+    pub w: u32
+    pub h: u32
+    pub sw: u32
+    pub sh: u32
+    pub scale: f32
+    pub inst: Vec<f32>
+    pub near: Vec<Batch>
+    pub cast: Vec<Batch>
+    pub dyns: Vec<Dyn>
+    pub sprites: Vec<f32>
+    pub frame: u32
+    pub props: [Range; 12]
+    pub far_at: V3
+    pub far_sun: V3
+    pub far_vp: M4
+    pub warm: u32
+    pub slow: f32
+}
+
+pub fn Render.new(mobile: bool) -> Render {
+    Render {
+        g: Gfx { c: [] }, mobile, w: 0, h: 0, sw: 0, sh: 0, scale: if mobile { 0.62 } else { 1.0 },
+        inst: [], near: [], cast: [], dyns: [], sprites: [], frame: 0, props: [Range {}; 12],
+        far_at: v3(9999.0, 0.0, 0.0), far_sun: v3(0.0, 1.0, 0.0), far_vp: M4.ident(), warm: 0, slow: 0.0,
+    }
+}
+
+fn join3(a: str, b: str, c: str) -> str {
+    let s: str = ""
+    s.push(a)
+    s.push(b)
+    s.push(c)
+    s
+}
+
+pub fn Render.programs(mut r: Render) {
+    let none = ""
+    let lit = join3(G_COMMON, G_LIGHT, F_WORLD)
+    let vs = join3(G_COMMON, V_WORLD, "")
+    let fz = join3(G_COMMON, FS_DEPTH, "")
+    r.g.program(PR_WORLD, none, vs, lit)
+    r.g.program(PR_PROP, "#define INST\n", vs, lit)
+    r.g.program(PR_ZWORLD, none, vs, fz)
+    r.g.program(PR_ZPROP, "#define INST\n", vs, fz)
+    r.g.program(PR_SKY, none, V_FULL, join3(G_COMMON, G_SKY, F_SKYPASS))
+    r.g.program(PR_AIR, none, V_FULL, join3(G_COMMON, F_AIR, ""))
+    r.g.program(PR_DOWN, none, V_FULL, join3(G_COMMON, F_DOWN, ""))
+    r.g.program(PR_UP, none, V_FULL, join3(G_COMMON, F_UP, ""))
+    r.g.program(PR_FINAL, none, V_FULL, join3(G_COMMON, F_FINAL, ""))
+    r.g.program(PR_FXAA, none, V_FULL, F_FXAA)
+    r.g.program(PR_RAIN, none, join3(G_COMMON, V_RAIN, ""), join3(G_COMMON, F_RAIN, ""))
+    r.g.program(PR_SPRITE, none, join3(G_COMMON, V_SPRITE, ""), join3(G_COMMON, F_SPRITE, ""))
+}
+
+fn Render.cube_size(r: Render) -> u32 { if r.mobile { 64 } else { 128 } }
+fn Render.shadow_size(r: Render) -> u32 { if r.mobile { 1024 } else { 2048 } }
+
+/// Targets whose size never changes.
+pub fn Render.fixed_targets(mut r: Render) {
+    let s = r.shadow_size()
+    r.g.texture(TX_SHADOW, T_ARRAY, F_SHADOW, s, s, 2, 1, S_LINEAR)
+    r.g.target(FB_SH0, 0, 0, TX_SHADOW, 0, 1, s, s)
+    r.g.target(FB_SH1, 0, 0, TX_SHADOW, 1, 1, s, s)
+    let c = r.cube_size()
+    r.g.texture(TX_ENV, T_CUBE, F_HDR, c, c, 1, 0, S_LINEAR | S_MIPS)
+    r.g.texture(TX_CZ, T_2D, F_Z24, c, c, 1, 1, 0)
+    for k in 0..6 { r.g.target(FB_CUBE + k.to_u32(), TX_ENV, k.to_u32(), TX_CZ, 0, 1, c, c) }
+    r.g.texture(TX_NOCUBE, T_CUBE, F_RGBA8, 4, 4, 1, 1, S_LINEAR)
+    r.g.texture(TX_NO2D, T_2D, F_RGBA8, 4, 4, 1, 1, S_LINEAR)
+    r.g.texture(TX_INST, T_2D, F_RGBA32F, 512, 256, 1, 1, 0)
+}
+
+fn half(x: u32, d: u32) -> u32 { if x / d < 2 { 2 } else { x / d } }
+
+/// Targets that follow the canvas and the adaptive resolution.
+pub fn Render.sized_targets(mut r: Render, w: u32, h: u32) {
+    r.w = w
+    r.h = h
+    r.sw = fmax(w.to_f32() * r.scale, 16.0).to_u32()
+    r.sh = fmax(h.to_f32() * r.scale, 16.0).to_u32()
+    let (a, b) = (r.sw, r.sh)
+    r.g.texture(TX_HDR, T_2D, F_HDR, a, b, 1, 1, S_LINEAR)
+    r.g.texture(TX_Z, T_2D, F_Z24, a, b, 1, 1, 0)
+    r.g.target(FB_HDR, TX_HDR, 0, TX_Z, 0, 1, a, b)
+    r.g.target(FB_MS, 0, 0, 0, 0, if r.mobile { 2 } else { 4 }, a, b)
+    let ra = half(a, 2)
+    let rb = half(b, 2)
+    r.g.texture(TX_REFL, T_2D, F_HDR, ra, rb, 1, 0, S_LINEAR | S_MIPS)
+    r.g.texture(TX_RZ, T_2D, F_Z24, ra, rb, 1, 1, 0)
+    r.g.target(FB_REFL, TX_REFL, 0, TX_RZ, 0, 1, ra, rb)
+    r.g.texture(TX_AIR, T_2D, F_HDR, ra, rb, 1, 1, S_LINEAR)
+    r.g.target(FB_AIR, TX_AIR, 0, 0, 0, 1, ra, rb)
+    let d: u32 = 2
+    for k in 0..6 {
+        r.g.texture(TX_BLOOM + k.to_u32(), T_2D, F_HDR, half(a, d), half(b, d), 1, 1, S_LINEAR)
+        r.g.target(FB_BLOOM + k.to_u32(), TX_BLOOM + k.to_u32(), 0, 0, 0, 1, half(a, d), half(b, d))
+        d *= 2
+    }
+    r.g.texture(TX_LDR, T_2D, F_RGBA8, a, b, 1, 1, S_LINEAR)
+    r.g.target(FB_LDR, TX_LDR, 0, 0, 0, 1, a, b)
+}
+
+fn mixv(a: V3, b: V3, t: f32) -> V3 { a.lerp(b, sat(t)) }
+
+/// Everything the light depends on: the hour, cloud and rain.
+pub fn sky_at(hour: f32, cloud: f32, wet: f32, rain: f32) -> Sky {
+    let a = (hour - 6.0) / 12.0 * PI
+    let sun = v3(cosf(a), sinf(a) * 0.92, 0.36).norm()
+    let e = sun.y
+    let night = 1.0 - smooth(-0.13, 0.05, e)
+    let low = smooth(0.42, 0.0, e)
+    let zen = mixv(mixv(v3(0.13, 0.30, 0.68), v3(0.10, 0.14, 0.34), low), v3(0.0035, 0.0055, 0.0125), night)
+    let hor = mixv(mixv(v3(0.55, 0.70, 0.88), v3(0.66, 0.40, 0.30), low), v3(0.010, 0.011, 0.017), night)
+    let grey = v3(0.42, 0.46, 0.52).scale(mix(1.0, 0.024, night) * mix(1.0, 0.55, low))
+    let over = cloud * 0.8
+    let suncol = mixv(v3(1.0, 0.93, 0.80).scale(7.2), v3(1.0, 0.44, 0.15).scale(5.2), low).scale(smooth(-0.045, 0.06, e) * (1.0 - over * 0.9))
+    let moon = v3(-0.42, 0.40, -0.62).norm()
+    let use_moon = e < -0.045
+    Sky {
+        hour, sun, night, key: if use_moon { moon } else { v3(sun.x, fmax(sun.y, 0.035), sun.z).norm() },
+        keyc: if use_moon { v3(0.42, 0.55, 0.95).scale(0.085 * smooth(-0.045, -0.16, e) * (1.0 - over * 0.7)) } else { suncol },
+        zen: mixv(zen, grey, over), hor: mixv(hor, grey.scale(1.15), over),
+        amb: mix(1.0, 1.5, night), exp: mix(mix(0.82, 1.12, low), 2.1, night), fog: mix(0.0011, 0.0022, night) + rain * 0.0016 + cloud * 0.0004,
+        lamp: smooth(0.10, -0.03, e), cloud, wet, rain,
+    }
+}
+
+fn pushv(mut out: Vec<f32>, v: V3, w: f32) {
+    out.push(v.x)
+    out.push(v.y)
+    out.push(v.z)
+    out.push(w)
+}
+fn pushm(mut out: Vec<f32>, m: M4) { for k in 0..16 { out.push(m.m[k]) } }
+
+/// Rows of a 3 x 4 transform plus four free parameters.
+pub fn Render.push_inst(mut r: Render, m: M4, a: f32, b: f32, c: f32, d: f32) {
+    for k in 0..3 {
+        r.inst.push(m.m[k])
+        r.inst.push(m.m[4 + k])
+        r.inst.push(m.m[8 + k])
+        r.inst.push(m.m[12 + k])
+    }
+    r.inst.push(a)
+    r.inst.push(b)
+    r.inst.push(c)
+    r.inst.push(d)
+}
+pub fn Render.texels(r: Render) -> u32 { (r.inst.len() / 4).to_u32() }
+
+pub fn Render.sprite(mut r: Render, p: V3, size: f32, c: V3, kind: u32, alpha: f32) {
+    if r.sprites.len() > 9000 { return }
+    pushv(mut r.sprites, p, size)
+    pushv(mut r.sprites, c, kind.to_f32() + clampf(alpha, 0.0, 0.98))
+}
+
+@derive(Copy)
+pub struct Frustum { pub p: [V3; 5], pub d: [f32; 5] }
+
+pub fn frustum_of(c: Cam, aspect: f32) -> Frustum {
+    let z = c.f.norm()
+    let x = z.cross(c.up).norm()
+    let y = x.cross(z)
+    let t = std.f32.tan(c.fov * 0.5)
+    let h = t * aspect
+    let l = x.add(z.scale(h)).norm()
+    let rr = x.scale(-1.0).add(z.scale(h)).norm()
+    let b = y.add(z.scale(t)).norm()
+    let u = y.scale(-1.0).add(z.scale(t)).norm()
+    let n: [V3; 5] = [l, rr, b, u, z]
+    let d: [f32; 5] = [0.0; 5]
+    for k in 0..5 { d[k] = -n[k].dot(c.p) }
+    Frustum { p: n, d }
+}
+pub fn Frustum.sphere(f: Frustum, p: V3, r: f32) -> bool {
+    for k in 0..5 { if f.p[k].dot(p) + f.d[k] < -r { return false } }
+    true
+}
+pub fn Frustum.box(f: Frustum, lo: V3, hi: V3) -> bool {
+    for k in 0..5 {
+        let n = f.p[k]
+        let q = v3(if n.x > 0.0 { hi.x } else { lo.x }, if n.y > 0.0 { hi.y } else { lo.y }, if n.z > 0.0 { hi.z } else { lo.z })
+        if n.dot(q) + f.d[k] < 0.0 { return false }
+    }
+    true
+}
+
+fn Render.view(mut r: Render, id: u32, vp: M4, p: V3, pass: f32, w: u32, h: u32) {
+    let v: Vec<f32> = []
+    pushm(mut v, vp)
+    pushm(mut v, vp.inverse())
+    pushv(mut v, p, pass)
+    v.push(w.to_f32())
+    v.push(h.to_f32())
+    v.push(0.0)
+    v.push(0.0)
+    r.g.buffer_f32(UB_VIEW + id, 2, v)
+}
+
+fn Render.statics(mut r: Render, city: City, f: Frustum, eye: V3, far: f32) {
+    for c in city.chunks {
+        if f.box(c.lo, c.hi) {
+            let dx = fmax(fmax(c.lo.x - eye.x, eye.x - c.hi.x), 0.0)
+            let dz = fmax(fmax(c.lo.z - eye.z, eye.z - c.hi.z), 0.0)
+            if dx * dx + dz * dz < far * far { r.g.draw(1, c.first, c.count, 1) }
+        }
+    }
+}
+
+fn Render.batches(mut r: Render, cast: bool) {
+    let n = if cast { r.cast.len() } else { r.near.len() }
+    for k in 0..n {
+        let b = if cast { r.cast[k] } else { r.near[k] }
+        r.g.d(0, b.base.to_f32(), 0.0, 0.0, 0.0)
+        r.g.draw(2, b.r.first, b.r.count, b.n)
+    }
+}
+
+/// Gathers visible street furniture into instance runs, one per kind.
+fn Render.gather(mut r: Render, city: City, f: Frustum, eye: V3, cast: bool) {
+    let reach: [f32; 12] = [230.0, 260.0, 220.0, 60.0, 200.0, 70.0, 80.0, 80.0, 80.0, 40.0, 110.0, 120.0]
+    let size: [f32; 12] = [8.0, 12.0, 7.5, 1.0, 9.0, 1.2, 1.4, 1.4, 1.6, 1.0, 2.2, 3.2]
+    let k: f32 = if cast { 0.0 } else if r.mobile { 0.62 } else { 1.0 }
+    let q0 = r.texels()
+    for kind in 0..12 {
+        let base = r.texels()
+        let count: u32 = 0
+        for c in city.chunks {
+            let near = f.box(c.lo.sub(v3(4.0, 0.0, 4.0)), c.hi.add(v3(4.0, 0.0, 4.0)))
+            if near || cast {
+                for i in c.p0..c.p1 {
+                    let p = city.props[i.to_u64()]
+                    if p.kind == kind.to_u32() {
+                        let d2 = (p.p.x - eye.x) * (p.p.x - eye.x) + (p.p.z - eye.z) * (p.p.z - eye.z)
+                        let lim = if cast { 62.0 } else { reach[kind] * k }
+                        if d2 < lim * lim && (cast || f.sphere(p.p.add(v3(0.0, size[kind] * 0.5, 0.0)), size[kind])) {
+                            let m = M4.yaw(p.p, p.yaw)
+                            for e in 0..12 { m.m[e] *= p.s }
+                            let axis: f32 = if kind == 4 { if absf(sinf(p.yaw)) > 0.5 { 1.0 } else { 0.0 } } else { if p.v > 0.42 { 1.0 } else { 0.0 } }
+                            r.push_inst(m, axis, p.v, 0.0, 0.0)
+                            count += 1
+                        }
+                    }
+                }
+            }
+        }
+        if count > 0 {
+            let b = Batch { r: r.props[kind], base, n: count }
+            if cast { r.cast.push(b) } else { r.near.push(b) }
+        }
+    }
+    let _ = q0
+}
+
+fn Render.frame_block(mut r: Render, s: Sky, t: f32, sh0: M4, sh1: M4, signal: f32) {
+    let v: Vec<f32> = Vec.with_capacity(320)
+    for x in [t, s.night, s.wet, s.rain] { v.push(x) }
+    pushv(mut v, s.key, 0.0)
+    pushv(mut v, s.keyc, s.amb)
+    pushv(mut v, s.zen, s.fog)
+    pushv(mut v, s.hor, s.exp)
+    pushv(mut v, s.sun, s.cloud)
+    let nd = if r.dyns.len() > 10 { 10u64 } else { r.dyns.len() }
+    for x in [nd.to_f32(), signal, s.lamp, 0.0] { v.push(x) }
+    for x in [HOX, HOZ, 1.0 / GEX, 1.0 / GEZ] { v.push(x) }
+    pushm(mut v, sh0)
+    pushm(mut v, sh1)
+    let z = r.shadow_size().to_f32()
+    for x in [2.0 * SH_NEAR / z, 2.0 * SH_FAR / z, 1.0 / z, 0.0] { v.push(x) }
+    while v.len() < 80 { v.push(0.0) }
+    for i in 0..nd {
+        let l = r.dyns[i]
+        pushv(mut v, l.p, l.r)
+        pushv(mut v, l.d, l.cone)
+        pushv(mut v, l.c, 0.0)
+    }
+    while v.len() < 320 { v.push(0.0) }
+    r.g.buffer_f32(UB_FRAME, 2, v)
+}
+
+const SH_NEAR: f32 = 38.0
+const SH_FAR: f32 = 230.0
+
+/// An orthographic light view snapped to its own texels so shadows do not swim.
+fn light_vp(at: V3, key: V3, ext: f32, size: f32) -> M4 {
+    let z = key
+    let x = v3(0.0, 1.0, 0.0).cross(z).norm()
+    let y = z.cross(x)
+    let step = 2.0 * ext / size
+    let u = floorf(at.dot(x) / step) * step
+    let v = floorf(at.dot(y) / step) * step
+    let c = x.scale(u).add(y.scale(v)).add(z.scale(at.dot(z)))
+    M4.ortho(ext, ext, 1.0, 620.0).mul(M4.look(c.mad(z, 310.0), z.scale(-1.0), v3(0.0, 1.0, 0.0)))
+}
+
+/// Draws one finished frame.
+pub fn Render.draw(mut r: Render, city: City, cam: Cam, focus: V3, s: Sky, t: f32, signal: f32, look: Look) {
+    let aspect = r.sw.to_f32() / r.sh.to_f32()
+    let f = frustum_of(cam, aspect)
+    r.gather(city, f, cam.p, false)
+    if s.key.y > 0.0 { r.gather(city, f, focus, true) }
+    let spr = r.texels()
+    let ns = (r.sprites.len() / 8).to_u32()
+    for x in r.sprites { r.inst.push(x) }
+    // Upload every instance at once, padded to whole rows.
+    while r.inst.len() % 2048 != 0 { r.inst.push(0.0) }
+    let rows = (r.inst.len() / 2048).to_u32()
+    if rows > 0 && rows <= 256 {
+        r.g.tex_head(TX_INST, 512, rows, 0, 1, r.inst.len())
+        for x in r.inst { r.g.c.push(x.to_bits()) }
+    }
+    let size = r.shadow_size()
+    let sh0 = light_vp(focus.mad(v3(cam.f.x, 0.0, cam.f.z), 20.0), s.key, SH_NEAR, size.to_f32())
+    let redo = r.far_at.sub(focus).len2() > 900.0 || r.far_sun.dot(s.key) < 0.99995
+    if redo {
+        r.far_at = focus
+        r.far_sun = s.key
+        r.far_vp = light_vp(focus.mad(v3(cam.f.x, 0.0, cam.f.z), 70.0), s.key, SH_FAR, size.to_f32())
+    }
+    r.frame_block(s, t, sh0, r.far_vp, signal)
+    let proj = M4.perspective(cam.fov, aspect, 0.12, 3200.0)
+    let vp = proj.mul(M4.look(cam.p, cam.f, cam.up))
+    r.view(0, vp, cam.p, 0.0, r.sw, r.sh)
+    let rw = half(r.sw, 2)
+    let rh = half(r.sh, 2)
+    let flip = M4.ident()
+    flip.m[5] = -1.0
+    r.view(1, vp.mul(flip), v3(cam.p.x, -cam.p.y, cam.p.z), 2.0, rw, rh)
+    let everything = Frustum { p: [v3(0.0, 1.0, 0.0); 5], d: [9999.0; 5] }
+
+    r.g.bind_ubo(0, UB_FRAME)
+    for q in [(0u32, TX_ALB), (1, TX_DET), (2, TX_INST), (3, TX_SHADOW), (4, TX_GRID), (5, TX_GDIR), (6, TX_ENV), (7, TX_NO2D), (8, TX_FONT)] {
+        r.g.bind_tex(q.0, q.1)
+    }
+
+    // 1. Shadows.
+    r.g.bind_tex(3, 0)
+    r.view(2, sh0, cam.p, 0.0, size, size)
+    r.g.bind_target(FB_SH0, size, size)
+    r.g.clear(2)
+    r.g.state(ST_DEPTH | ST_WRITE | ST_OFFSET | ST_NOCOLOR)
+    r.g.bind_ubo(1, UB_VIEW + 2)
+    r.g.use_program(PR_ZWORLD)
+    r.statics(city, everything, focus, 110.0)
+    r.g.use_program(PR_ZPROP)
+    r.batches(true)
+    if redo {
+        r.view(3, r.far_vp, cam.p, 0.0, size, size)
+        r.g.bind_target(FB_SH1, size, size)
+        r.g.clear(2)
+        r.g.bind_ubo(1, UB_VIEW + 3)
+        r.g.use_program(PR_ZWORLD)
+        r.statics(city, everything, focus, 420.0)
+    }
+    r.g.bind_tex(3, TX_SHADOW)
+
+    // 2. One face of the surroundings per frame; all six while warming up.
+    let faces: u32 = if r.warm < 2 { 6 } else { 1 }
+    let cs = r.cube_size()
+    let cp = v3(focus.x, 1.7, focus.z)
+    r.g.bind_tex(6, TX_NOCUBE)
+    for q in 0..faces {
+        let k = (r.frame + q) % 6
+        let dir: [V3; 6] = [v3(1.0, 0.0, 0.0), v3(-1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, -1.0, 0.0), v3(0.0, 0.0, 1.0), v3(0.0, 0.0, -1.0)]
+        let ups: [V3; 6] = [v3(0.0, -1.0, 0.0), v3(0.0, -1.0, 0.0), v3(0.0, 0.0, 1.0), v3(0.0, 0.0, -1.0), v3(0.0, -1.0, 0.0), v3(0.0, -1.0, 0.0)]
+        let cc = Cam { p: cp, f: dir[k.to_u64()], up: ups[k.to_u64()], fov: PI * 0.5 }
+        r.view(4 + q, M4.perspective(PI * 0.5, 1.0, 0.3, 2000.0).mul(M4.look(cp, cc.f, cc.up)), cp, 1.0, cs, cs)
+        r.g.bind_target(FB_CUBE + k, cs, cs)
+        r.g.clear(3)
+        r.g.bind_ubo(1, UB_VIEW + 4 + q)
+        r.g.state(OPAQUE)
+        r.g.use_program(PR_WORLD)
+        r.statics(city, frustum_of(cc, 1.0), cp, 260.0)
+        r.g.state(ST_DEPTH | ST_LEQUAL)
+        r.g.use_program(PR_SKY)
+        r.g.fullscreen()
+    }
+    r.g.mips(TX_ENV)
+    r.g.bind_tex(6, TX_ENV)
+
+    // 3. The wet street's mirror image.
+    r.g.bind_ubo(1, UB_VIEW + 1)
+    r.g.bind_target(FB_REFL, rw, rh)
+    r.g.clear(3)
+    r.g.state(OPAQUE | ST_FRONT)
+    let sea = cam.p.z > Z_MAX - 90.0
+    if s.wet > 0.02 || sea {
+        r.g.use_program(PR_WORLD)
+        r.statics(city, f, cam.p, if r.mobile { 240.0 } else { 420.0 })
+        r.g.state(ST_DEPTH | ST_WRITE)
+        r.g.use_program(PR_PROP)
+        r.batches(false)
+        r.g.state(ST_DEPTH | ST_LEQUAL)
+        r.g.use_program(PR_SKY)
+        r.g.fullscreen()
+        if ns > 0 {
+            r.g.state(ST_DEPTH | ST_ALPHA)
+            r.g.use_program(PR_SPRITE)
+            r.g.d(0, spr.to_f32(), 0.0, 0.0, 0.0)
+            r.g.draw_none(6, ns)
+        }
+        r.g.mips(TX_REFL)
+    }
+    r.g.bind_tex(7, TX_REFL)
+
+    // 4. The scene.
+    r.g.bind_ubo(1, UB_VIEW)
+    r.g.bind_target(FB_MS, r.sw, r.sh)
+    r.g.clear(3)
+    r.g.state(OPAQUE)
+    r.g.use_program(PR_WORLD)
+    r.statics(city, f, cam.p, 5000.0)
+    r.g.state(ST_DEPTH | ST_WRITE)
+    r.g.use_program(PR_PROP)
+    r.batches(false)
+    r.g.state(ST_DEPTH | ST_LEQUAL)
+    r.g.use_program(PR_SKY)
+    r.g.fullscreen()
+    if ns > 0 {
+        r.g.state(ST_DEPTH | ST_ALPHA)
+        r.g.use_program(PR_SPRITE)
+        r.g.d(0, spr.to_f32(), 0.0, 0.0, 0.0)
+        r.g.draw_none(6, ns)
+    }
+    if s.rain > 0.02 {
+        r.g.state(ST_DEPTH | ST_ADD)
+        r.g.use_program(PR_RAIN)
+        r.g.d(0, look.speed * cam.f.x, 0.0, look.speed * cam.f.z, 0.0)
+        r.g.d(1, 1.0, 0.0, 0.0, 0.0)
+        r.g.draw_none(6, (s.rain * if r.mobile { 2600.0 } else { 7000.0 }).to_u32())
+    }
+    r.g.resolve(FB_MS, FB_HDR, r.sw, r.sh)
+
+    // 5. Mist and occlusion, then bloom.
+    r.g.state(0)
+    r.g.bind_target(FB_AIR, rw, rh)
+    r.g.bind_tex(11, TX_Z)
+    r.g.use_program(PR_AIR)
+    r.g.d(0, 0.55 + s.rain * 0.9, 0.0, 0.0, 0.0)
+    r.g.fullscreen()
+    r.g.use_program(PR_DOWN)
+    let d: u32 = 1
+    for k in 0..6 {
+        let src = if k == 0 { TX_HDR } else { TX_BLOOM + k.to_u32() - 1 }
+        r.g.bind_target(FB_BLOOM + k.to_u32(), half(r.sw, d * 2), half(r.sh, d * 2))
+        r.g.bind_tex(10, src)
+        r.g.d(0, 1.0 / half(r.sw, d).to_f32(), 1.0 / half(r.sh, d).to_f32(), if k == 0 { 1.0 } else { 0.0 }, 0.0)
+        r.g.fullscreen()
+        d *= 2
+    }
+    r.g.state(ST_ADD)
+    r.g.use_program(PR_UP)
+    for q in 0..5 {
+        let k = 4 - q.to_u32()
+        let e: u32 = 2 << k
+        r.g.bind_target(FB_BLOOM + k, half(r.sw, e), half(r.sh, e))
+        r.g.bind_tex(10, TX_BLOOM + k + 1)
+        r.g.d(0, 0.7 / half(r.sw, e * 2).to_f32(), 0.7 / half(r.sh, e * 2).to_f32(), 0.92, 0.0)
+        r.g.fullscreen()
+    }
+
+    // 6. Grade, then smooth to the canvas.
+    r.g.state(0)
+    r.g.bind_target(FB_LDR, r.sw, r.sh)
+    r.g.bind_tex(10, TX_HDR)
+    r.g.bind_tex(12, TX_AIR)
+    r.g.bind_tex(13, TX_BLOOM)
+    r.g.use_program(PR_FINAL)
+    r.g.d(0, sat((look.speed - 14.0) / 45.0), mix(0.055, 0.105, s.night), 0.0, 0.0)
+    r.g.d(1, mix(1.12, 1.20, s.night), 1.22, look.grey, look.fade)
+    r.g.d(2, look.hurt, 0.0, 0.0, 0.0)
+    r.g.fullscreen()
+    r.g.bind_target(0, r.w, r.h)
+    r.g.bind_tex(10, TX_LDR)
+    r.g.use_program(PR_FXAA)
+    r.g.fullscreen()
+    r.frame += 1
+    r.warm += 1
+}
+
+/// Trades pixels for smoothness when a device falls behind.
+pub fn Render.adapt(mut r: Render, dt: f32) {
+    if r.warm < 40 { return }
+    r.slow = mix(r.slow, dt, 0.04)
+    let want: f32 = if r.slow > 0.0215 { r.scale * 0.88 } else if r.slow < 0.0125 && r.slow > 0.0 { r.scale * 1.06 } else { r.scale }
+    let top: f32 = 1.0
+    let next = clampf(want, 0.42, top)
+    if absf(next - r.scale) > 0.03 && r.warm > 150 {
+        r.scale = next
+        r.sized_targets(r.w, r.h)
+        r.warm = 60
+        r.slow = 0.016
+    }
+}

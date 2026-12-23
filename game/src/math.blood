@@ -1,0 +1,254 @@
+/// Scalar, vector, matrix, random and noise helpers for the whole game.
+/// Right-handed, +Y up, metres. Matrices are column-major.
+namespace vermilion
+
+pub const PI: f32 = 3.14159265
+pub const TAU: f32 = 6.28318531
+
+@derive(Copy)
+pub struct V3 { pub x: f32 = 0.0, pub y: f32 = 0.0, pub z: f32 = 0.0 }
+
+@inline pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+@inline pub fn V3.add(a: V3, b: V3) -> V3 { V3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+@inline pub fn V3.sub(a: V3, b: V3) -> V3 { V3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+@inline pub fn V3.scale(a: V3, s: f32) -> V3 { V3 { x: a.x * s, y: a.y * s, z: a.z * s } }
+/// `a + b * s`
+@inline pub fn V3.mad(a: V3, b: V3, s: f32) -> V3 { V3 { x: a.x + b.x * s, y: a.y + b.y * s, z: a.z + b.z * s } }
+@inline pub fn V3.dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+@inline pub fn V3.cross(a: V3, b: V3) -> V3 {
+    V3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }
+}
+@inline pub fn V3.len2(a: V3) -> f32 { a.dot(a) }
+@inline pub fn V3.length(a: V3) -> f32 { a.dot(a).sqrt() }
+@inline pub fn V3.norm(a: V3) -> V3 {
+    let l = a.length()
+    if l > 0.000001 { a.scale(1.0 / l) } else { V3 { x: 0.0, y: 1.0, z: 0.0 } }
+}
+@inline pub fn V3.lerp(a: V3, b: V3, t: f32) -> V3 { a.mad(b.sub(a), t) }
+
+@inline pub fn fmin(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+@inline pub fn fmax(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+@inline pub fn clampf(x: f32, lo: f32, hi: f32) -> f32 { if x < lo { lo } else if x > hi { hi } else { x } }
+@inline pub fn sat(x: f32) -> f32 { clampf(x, 0.0, 1.0) }
+@inline pub fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+@inline pub fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = sat((x - a) / (b - a))
+    t * t * (3.0 - 2.0 * t)
+}
+@inline pub fn absf(x: f32) -> f32 { if x < 0.0 { -x } else { x } }
+@inline pub fn signf(x: f32) -> f32 { if x < 0.0 { -1.0 } else { 1.0 } }
+pub fn sinf(x: f32) -> f32 { std.f32.sin(x) }
+pub fn cosf(x: f32) -> f32 { std.f32.cos(x) }
+pub fn atan2f(y: f32, x: f32) -> f32 { std.f32.atan2(y, x) }
+pub fn expf(x: f32) -> f32 { std.f32.exp(x) }
+pub fn floorf(x: f32) -> f32 { std.f32.floor(x) }
+@inline pub fn fract(x: f32) -> f32 { x - std.f32.floor(x) }
+/// Exponential approach that behaves the same at any frame rate.
+pub fn damp(a: f32, b: f32, rate: f32, dt: f32) -> f32 { mix(b, a, expf(-rate * dt)) }
+/// Wraps an angle to (-pi, pi].
+pub fn wrap_pi(a: f32) -> f32 { a - TAU * floorf((a + PI) / TAU) }
+/// Moves `a` toward `b` by at most `d`.
+pub fn toward(a: f32, b: f32, d: f32) -> f32 { if a < b { fmin(a + d, b) } else { fmax(a - d, b) } }
+
+// ── matrices ────────────────────────────────────────────────────────────────────────────────────
+
+@derive(Copy)
+pub struct M4 { pub m: [f32; 16] }
+
+pub fn M4.ident() -> M4 {
+    M4 { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] }
+}
+
+pub fn M4.mul(a: M4, b: M4) -> M4 {
+    let r = M4.ident()
+    for c in 0..4 {
+        for i in 0..4 {
+            r.m[c * 4 + i] = a.m[i] * b.m[c * 4] + a.m[4 + i] * b.m[c * 4 + 1]
+                + a.m[8 + i] * b.m[c * 4 + 2] + a.m[12 + i] * b.m[c * 4 + 3]
+        }
+    }
+    r
+}
+
+/// Basis vectors plus a translation.
+pub fn M4.basis(x: V3, y: V3, z: V3, p: V3) -> M4 {
+    M4 { m: [x.x, x.y, x.z, 0.0, y.x, y.y, y.z, 0.0, z.x, z.y, z.z, 0.0, p.x, p.y, p.z, 1.0] }
+}
+
+pub fn M4.yaw(p: V3, a: f32) -> M4 {
+    let s = sinf(a)
+    let c = cosf(a)
+    M4.basis(v3(c, 0.0, -s), v3(0.0, 1.0, 0.0), v3(s, 0.0, c), p)
+}
+
+pub fn M4.point(a: M4, p: V3) -> V3 {
+    v3(
+        a.m[0] * p.x + a.m[4] * p.y + a.m[8] * p.z + a.m[12],
+        a.m[1] * p.x + a.m[5] * p.y + a.m[9] * p.z + a.m[13],
+        a.m[2] * p.x + a.m[6] * p.y + a.m[10] * p.z + a.m[14],
+    )
+}
+
+pub fn M4.dir(a: M4, p: V3) -> V3 {
+    v3(
+        a.m[0] * p.x + a.m[4] * p.y + a.m[8] * p.z,
+        a.m[1] * p.x + a.m[5] * p.y + a.m[9] * p.z,
+        a.m[2] * p.x + a.m[6] * p.y + a.m[10] * p.z,
+    )
+}
+
+pub fn M4.perspective(fovy: f32, aspect: f32, near: f32, far: f32) -> M4 {
+    let f = 1.0 / std.f32.tan(fovy * 0.5)
+    let nf = 1.0 / (near - far)
+    M4 { m: [
+        f / aspect, 0.0, 0.0, 0.0, 0.0, f, 0.0, 0.0,
+        0.0, 0.0, (far + near) * nf, -1.0, 0.0, 0.0, 2.0 * far * near * nf, 0.0,
+    ] }
+}
+
+pub fn M4.ortho(r: f32, t: f32, near: f32, far: f32) -> M4 {
+    let nf = 1.0 / (near - far)
+    M4 { m: [
+        1.0 / r, 0.0, 0.0, 0.0, 0.0, 1.0 / t, 0.0, 0.0,
+        0.0, 0.0, 2.0 * nf, 0.0, 0.0, 0.0, (far + near) * nf, 1.0,
+    ] }
+}
+
+/// View matrix from an eye, a forward direction and an up hint.
+pub fn M4.look(eye: V3, fwd: V3, up: V3) -> M4 {
+    let z = fwd.norm().scale(-1.0)
+    let x = up.cross(z).norm()
+    let y = z.cross(x)
+    M4 { m: [
+        x.x, y.x, z.x, 0.0, x.y, y.y, z.y, 0.0, x.z, y.z, z.z, 0.0,
+        -x.dot(eye), -y.dot(eye), -z.dot(eye), 1.0,
+    ] }
+}
+
+/// General inverse (cofactor expansion).
+pub fn M4.inverse(a: M4) -> M4 {
+    let m = a.m
+    let b00 = m[0] * m[5] - m[1] * m[4]
+    let b01 = m[0] * m[6] - m[2] * m[4]
+    let b02 = m[0] * m[7] - m[3] * m[4]
+    let b03 = m[1] * m[6] - m[2] * m[5]
+    let b04 = m[1] * m[7] - m[3] * m[5]
+    let b05 = m[2] * m[7] - m[3] * m[6]
+    let b06 = m[8] * m[13] - m[9] * m[12]
+    let b07 = m[8] * m[14] - m[10] * m[12]
+    let b08 = m[8] * m[15] - m[11] * m[12]
+    let b09 = m[9] * m[14] - m[10] * m[13]
+    let b10 = m[9] * m[15] - m[11] * m[13]
+    let b11 = m[10] * m[15] - m[11] * m[14]
+    let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06
+    let d = if absf(det) < 1.0e-20 { 0.0 } else { 1.0 / det }
+    M4 { m: [
+        (m[5] * b11 - m[6] * b10 + m[7] * b09) * d,
+        (m[2] * b10 - m[1] * b11 - m[3] * b09) * d,
+        (m[13] * b05 - m[14] * b04 + m[15] * b03) * d,
+        (m[10] * b04 - m[9] * b05 - m[11] * b03) * d,
+        (m[6] * b08 - m[4] * b11 - m[7] * b07) * d,
+        (m[0] * b11 - m[2] * b08 + m[3] * b07) * d,
+        (m[14] * b02 - m[12] * b05 - m[15] * b01) * d,
+        (m[8] * b05 - m[10] * b02 + m[11] * b01) * d,
+        (m[4] * b10 - m[5] * b08 + m[7] * b06) * d,
+        (m[1] * b08 - m[0] * b10 - m[3] * b06) * d,
+        (m[12] * b04 - m[13] * b02 + m[15] * b00) * d,
+        (m[9] * b02 - m[8] * b04 - m[11] * b00) * d,
+        (m[5] * b07 - m[4] * b09 - m[6] * b06) * d,
+        (m[0] * b09 - m[1] * b07 + m[2] * b06) * d,
+        (m[13] * b01 - m[12] * b03 - m[14] * b00) * d,
+        (m[8] * b03 - m[9] * b01 + m[10] * b00) * d,
+    ] }
+}
+
+// ── random numbers and noise ────────────────────────────────────────────────────────────────────
+
+@derive(Copy)
+pub struct Rng { pub s: u32 }
+
+@overflow(wrap)
+pub fn hash32(x: u32) -> u32 {
+    let h = x * 747796405 + 2891336453
+    let w = ((h >> ((h >> 28) + 4)) ^ h) * 277803737
+    (w >> 22) ^ w
+}
+
+@overflow(wrap)
+pub fn hash2i(x: i32, y: i32, seed: u32) -> u32 {
+    hash32(x.to_u32() + hash32(y.to_u32() + hash32(seed)))
+}
+
+pub fn h01(h: u32) -> f32 { (h >> 8).to_f32() * 0.000000059604645 }
+
+@overflow(wrap)
+pub fn Rng.next(mut r: Rng) -> u32 {
+    r.s = r.s * 747796405 + 2891336453
+    hash32(r.s)
+}
+/// Uniform in [0, 1).
+pub fn Rng.f(mut r: Rng) -> f32 { h01(r.next()) }
+pub fn Rng.range(mut r: Rng, lo: f32, hi: f32) -> f32 { lo + (hi - lo) * r.f() }
+pub fn Rng.pick(mut r: Rng, n: u32) -> u32 { r.next() % n }
+pub fn Rng.chance(mut r: Rng, p: f32) -> bool { r.f() < p }
+
+/// Periodic value noise in [0, 1]; `per` is the lattice period, so textures tile.
+pub fn vnoise(x: f32, y: f32, per: i32, seed: u32) -> f32 {
+    let fx = floorf(x)
+    let fy = floorf(y)
+    let tx = x - fx
+    let ty = y - fy
+    let ix = ((fx.to_i32() % per) + per) % per
+    let iy = ((fy.to_i32() % per) + per) % per
+    let jx = (ix + 1) % per
+    let jy = (iy + 1) % per
+    let ux = tx * tx * (3.0 - 2.0 * tx)
+    let uy = ty * ty * (3.0 - 2.0 * ty)
+    let a = mix(h01(hash2i(ix, iy, seed)), h01(hash2i(jx, iy, seed)), ux)
+    let b = mix(h01(hash2i(ix, jy, seed)), h01(hash2i(jx, jy, seed)), ux)
+    mix(a, b, uy)
+}
+
+/// Tileable fractal noise in [0, 1]; `u`, `v` are in [0, 1).
+pub fn fbm(u: f32, v: f32, base: i32, oct: u32, seed: u32) -> f32 {
+    let sum: f32 = 0.0
+    let amp: f32 = 0.5
+    let tot: f32 = 0.0
+    let per = base
+    for o in 0..oct {
+        sum += amp * vnoise(u * per.to_f32(), v * per.to_f32(), per, seed + o * 17)
+        tot += amp
+        amp *= 0.5
+        per *= 2
+    }
+    sum / tot
+}
+
+/// Tileable cellular noise: distance to the nearest point, second nearest, and the cell's id.
+pub fn cells(u: f32, v: f32, per: i32, seed: u32) -> (f32, f32, u32) {
+    let x = u * per.to_f32()
+    let y = v * per.to_f32()
+    let cx = floorf(x).to_i32()
+    let cy = floorf(y).to_i32()
+    let d1: f32 = 9.0
+    let d2: f32 = 9.0
+    let id: u32 = 0
+    for oy in 0..3 {
+        for ox in 0..3 {
+            let gx = cx + ox.to_i32() - 1
+            let gy = cy + oy.to_i32() - 1
+            let h = hash2i(((gx % per) + per) % per, ((gy % per) + per) % per, seed)
+            let px = gx.to_f32() + h01(h) - x
+            let py = gy.to_f32() + h01(hash32(h)) - y
+            let d = (px * px + py * py).sqrt()
+            if d < d1 {
+                d2 = d1
+                d1 = d
+                id = h
+            } else if d < d2 {
+                d2 = d
+            }
+        }
+    }
+    (d1, d2, id)
+}

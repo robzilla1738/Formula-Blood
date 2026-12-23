@@ -1,0 +1,214 @@
+/// Street furniture and planting. All kinds share one mesh; each owns an index range.
+namespace vermilion
+
+@derive(Copy)
+pub struct Range { pub first: u32 = 0, pub count: u32 = 0 }
+
+pub fn Mesh.mark(m: Mesh) -> u32 { m.i.len().to_u32() }
+
+fn leaf_card(mut m: Mesh, p: V3, yaw: f32, tilt: f32, s: f32) {
+    let r = v3(cosf(yaw), 0.0, -sinf(yaw))
+    let f = v3(sinf(yaw), 0.0, cosf(yaw))
+    let u = v3(0.0, cosf(tilt), 0.0).mad(f, sinf(tilt))
+    let a = p.mad(r, -s).mad(u, -s)
+    let b = p.mad(r, s).mad(u, -s)
+    let c = p.mad(r, s).mad(u, s)
+    let d = p.mad(r, -s).mad(u, s)
+    let i = m.vert(a, p.norm(), 0.0, 0.0)
+    let _ = m.vert(b, p.norm(), 1.0, 0.0)
+    let _ = m.vert(c, p.norm(), 1.0, 1.0)
+    let _ = m.vert(d, p.norm(), 0.0, 1.0)
+    m.tri(i, i + 1, i + 2)
+    m.tri(i, i + 2, i + 3)
+}
+
+/// A crown of leaf cards whose normals point outward, so it shades like one soft volume.
+fn crown(mut m: Mesh, c: V3, rx: f32, ry: f32, n: u32, s: f32, seed: u32) {
+    m.set(mat4b(M_LEAF, 0, 0, 0), 0xffffffff)
+    let r = Rng { s: seed }
+    for _ in 0..n {
+        let a = r.range(0.0, TAU)
+        let h = r.range(-0.9, 1.0)
+        let q = (1.0 - h * h).sqrt()
+        let d = v3(cosf(a) * q, h, sinf(a) * q)
+        let k = 0.55 + 0.45 * r.f().sqrt()
+        let p = v3(c.x + d.x * rx * k, c.y + d.y * ry * k, c.z + d.z * rx * k)
+        let yaw = r.range(0.0, PI)
+        let tilt = r.range(-0.9, 0.9)
+        let i0 = m.count()
+        let shade = 0.55 + 0.45 * k * (0.6 + 0.4 * (h * 0.5 + 0.5))
+        m.tint = rgba(shade * r.range(0.85, 1.0), shade, shade * 0.85, 1.0)
+        leaf_card(mut m, p, yaw, tilt, s * r.range(0.8, 1.25))
+        let nn = pack_n(d.add(v3(0.0, 0.35, 0.0)).norm(), 0.0)
+        for v in 0..4 { m.v[((i0 + v.to_u32()) * 8 + 3).to_u64()] = nn }
+    }
+}
+
+pub fn build_props(mut m: Mesh) -> [Range; 12] {
+    let out: [Range; 12] = [Range {}; 12]
+    for k in 0..12 {
+        let first = m.mark()
+        prop_mesh(mut m, k.to_u32())
+        out[k] = Range { first, count: m.mark() - first }
+    }
+    out
+}
+
+fn prop_mesh(mut m: Mesh, kind: u32) {
+    let up = v3(0.0, 1.0, 0.0)
+    if kind == P_LAMP {
+        m.tex(L_METAL, 14, 0xff3c3a38)
+        m.tube(v3(0.0, 0.0, 0.0), v3(0.0, 0.7, 0.0), 0.17, 0.13, 12, false)
+        m.tube(v3(0.0, 0.7, 0.0), v3(0.0, 7.2, 0.0), 0.09, 0.06, 10, false)
+        m.tube(v3(0.0, 7.2, 0.0), v3(0.0, 7.65, 0.8), 0.055, 0.05, 8, false)
+        m.tube(v3(0.0, 7.65, 0.8), v3(0.0, 7.68, 2.2), 0.05, 0.045, 8, false)
+        m.aabb(v3(-0.17, 7.58, 2.0), v3(0.17, 7.72, 2.95), ALL)
+        m.set(mat4b(M_GLOW, 200, 4, 0), 0xffffffff)
+        m.aabb(v3(-0.13, 7.55, 2.1), v3(0.13, 7.585, 2.85), ALL)
+        return
+    }
+    if kind == P_PALM {
+        m.tex(L_BARK, 20, 0xffc8c0b8)
+        let last = v3(0.0, 0.0, 0.0)
+        for k in 0..9 {
+            let t = (k + 1).to_f32() / 9.0
+            let p = v3(t * t * 0.9, t * 8.6, 0.0)
+            m.tube(last, p, 0.23 - t * 0.09 + 0.03, 0.23 - t * 0.09, 10, false)
+            last = p
+        }
+        let r = Rng { s: 99 }
+        for k in 0..20 {
+            let a = k.to_f32() * 2.399
+            let lift = 0.95 - k.to_f32() * 0.075
+            let dir = v3(cosf(a), 0.0, sinf(a))
+            let sd = v3(-sinf(a), 0.0, cosf(a))
+            let len = r.range(2.7, 3.4)
+            for s in 0..14 {
+                let t0 = s.to_f32() / 14.0
+                let t1 = t0 + 0.0714
+                let y0 = lift * t0 * 1.6 - t0 * t0 * 2.6
+                let y1 = lift * t1 * 1.6 - t1 * t1 * 2.6
+                let p0 = last.mad(dir, t0 * len).mad(up, y0)
+                let p1 = last.mad(dir, t1 * len).mad(up, y1)
+                let shade = 0.55 + t0 * 0.35
+                m.set(mat4b(M_LEAF, 1, 0, 0), rgba(shade * 0.78, shade, shade * 0.5, 1.0))
+                let w = sinf(fmin(t0 * 1.1 + 0.12, 1.0) * PI) * 0.62 + 0.06
+                for e in 0..2 {
+                    let q = sd.scale(if e == 0 { w } else { -w })
+                    let tip = p1.add(q).mad(dir, w * 0.45).mad(up, -w * 0.55)
+                    let n = up.mad(sd, if e == 0 { 0.5 } else { -0.5 }).norm()
+                    let i = m.vert(p0, n, 0.5, t0)
+                    let _ = m.vert(p0.lerp(p1, 0.62), n, 0.5, t0)
+                    let _ = m.vert(tip, n, 0.5, t0)
+                    m.tri(i, i + 1, i + 2)
+                }
+            }
+        }
+        return
+    }
+    if kind == P_TREE {
+        m.tex(L_BARK, 16, 0xffb0a89c)
+        m.tube(v3(0.0, 0.0, 0.0), v3(0.05, 2.3, 0.0), 0.19, 0.13, 10, false)
+        let tip = v3(0.05, 2.3, 0.0)
+        for k in 0..5 {
+            let a = k.to_f32() * 1.257 + 0.3
+            m.tube(tip, v3(cosf(a) * 1.15, 3.7 + (k % 2).to_f32() * 0.5, sinf(a) * 1.15), 0.09, 0.03, 6, false)
+        }
+        crown(mut m, v3(0.0, 4.5, 0.0), 1.9, 1.7, 88, 0.62, 5)
+        m.tex(L_METAL, 14, 0xff282828)
+        m.aabb(v3(-0.75, 0.0, -0.75), v3(0.75, 0.03, 0.75), 4)
+        return
+    }
+    if kind == P_BUSH {
+        crown(mut m, v3(0.0, 0.6, 0.0), 1.0, 0.7, 34, 0.42, 8)
+        return
+    }
+    if kind == P_HYDRANT {
+        m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.72, 0.10, 0.07, 1.0))
+        m.tube(v3(0.0, 0.0, 0.0), v3(0.0, 0.08, 0.0), 0.2, 0.2, 14, true)
+        m.tube(v3(0.0, 0.08, 0.0), v3(0.0, 0.58, 0.0), 0.13, 0.12, 14, false)
+        m.ball(v3(0.0, 0.58, 0.0), 0.15, 0.13, 0.15, 14)
+        m.tube(v3(0.0, 0.66, 0.0), v3(0.0, 0.76, 0.0), 0.04, 0.04, 6, true)
+        m.tube(v3(-0.22, 0.42, 0.0), v3(0.22, 0.42, 0.0), 0.06, 0.06, 10, true)
+        m.tube(v3(0.0, 0.38, 0.0), v3(0.0, 0.38, 0.21), 0.08, 0.08, 10, true)
+        return
+    }
+    if kind == P_SIGNAL {
+        m.tex(L_METAL, 14, 0xff4c4a48)
+        m.tube(v3(0.0, 0.0, 0.0), v3(0.0, 6.0, 0.0), 0.12, 0.09, 12, false)
+        m.tube(v3(0.0, 5.8, 0.0), v3(0.0, 6.1, 6.2), 0.08, 0.05, 10, false)
+        for k in 0..3 {
+            let z: f32 = if k == 0 { 6.0 } else if k == 1 { 3.4 } else { 0.0 }
+            let y: f32 = if k == 2 { 2.7 } else { 5.05 }
+            let x: f32 = if k == 2 { 0.22 } else { 0.0 }
+            m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.03, 0.03, 0.03, 1.0))
+            m.aabb(v3(x - 0.14, y, z - 0.18), v3(x + 0.12, y + 1.05, z + 0.18), ALL)
+            for l in 0..3 {
+                let ly = y + 0.84 - l.to_f32() * 0.32
+                m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.03, 0.03, 0.03, 1.0))
+                m.tube(v3(x + 0.10, ly + 0.09, z), v3(x + 0.30, ly + 0.09, z), 0.12, 0.12, 10, false)
+                let col: u32 = if l == 0 { rgba(1.0, 0.10, 0.05, 1.0) } else if l == 1 { rgba(1.0, 0.60, 0.08, 1.0) } else { rgba(0.10, 1.0, 0.45, 1.0) }
+                m.set(mat4b(M_GLOW, 230, 2, l.to_u32()), col)
+                m.tube(v3(x + 0.12, ly, z), v3(x + 0.14, ly, z), 0.11, 0.11, 14, true)
+            }
+        }
+        return
+    }
+    if kind == P_BIN {
+        m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.10, 0.16, 0.13, 1.0))
+        m.tube(v3(0.0, 0.05, 0.0), v3(0.0, 0.92, 0.0), 0.27, 0.31, 16, true)
+        m.tube(v3(0.0, 0.92, 0.0), v3(0.0, 1.0, 0.0), 0.34, 0.34, 16, true)
+        m.tube(v3(0.0, 1.0, 0.0), v3(0.0, 1.16, 0.0), 0.33, 0.16, 16, true)
+        return
+    }
+    if kind == P_BENCH {
+        m.tex(L_BARK, 24, 0xffa0b4d0)
+        for k in 0..4 { m.aabb(v3(-0.9, 0.44, -0.24 + k.to_f32() * 0.13), v3(0.9, 0.48, -0.13 + k.to_f32() * 0.13), ALL) }
+        for k in 0..3 { m.aabb(v3(-0.9, 0.58 + k.to_f32() * 0.14, 0.30), v3(0.9, 0.69 + k.to_f32() * 0.14, 0.33), ALL) }
+        m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.06, 0.06, 0.07, 1.0))
+        for k in 0..2 {
+            let x: f32 = if k == 0 { -0.72 } else { 0.72 }
+            m.tube(v3(x, 0.0, -0.2), v3(x, 0.45, -0.18), 0.03, 0.03, 6, false)
+            m.tube(v3(x, 0.0, 0.32), v3(x, 0.98, 0.35), 0.03, 0.03, 6, false)
+            m.tube(v3(x, 0.44, -0.2), v3(x, 0.44, 0.32), 0.03, 0.03, 6, false)
+        }
+        return
+    }
+    if kind == P_NEWS {
+        for k in 0..3 {
+            let x = -0.55 + k.to_f32() * 0.55
+            let col = if k == 0 { rgba(0.62, 0.07, 0.06, 1.0) } else if k == 1 { rgba(0.75, 0.62, 0.12, 1.0) } else { rgba(0.08, 0.20, 0.42, 1.0) }
+            m.set(mat4b(M_PAINT, 0, 0, 0), col)
+            m.aabb(v3(x - 0.23, 0.18, -0.2), v3(x + 0.23, 1.12, 0.2), ALL)
+            m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.03, 0.03, 0.04, 1.0))
+            m.aabb(v3(x - 0.18, 0.62, 0.2), v3(x + 0.18, 1.02, 0.212), ALL)
+            m.aabb(v3(x - 0.2, 0.0, -0.16), v3(x + 0.2, 0.18, 0.16), NO_BASE)
+        }
+        return
+    }
+    if kind == P_DUMPSTER {
+        m.tex(L_METAL, 8, 0xff5c7848)
+        m.aabb(v3(-1.0, 0.16, -0.65), v3(1.0, 1.25, 0.65), ALL)
+        m.tex(L_METAL, 8, 0xff282828)
+        m.aabb(v3(-1.05, 1.25, -0.68), v3(-0.02, 1.33, 0.7), ALL)
+        m.aabb(v3(0.02, 1.25, -0.68), v3(1.05, 1.33, 0.7), ALL)
+        return
+    }
+    if kind == P_SHELTER {
+        m.set(mat4b(M_PAINT, 0, 0, 0), rgba(0.07, 0.08, 0.09, 1.0))
+        for k in 0..4 {
+            let x: f32 = if k % 2 == 0 { -1.9 } else { 1.9 }
+            let z: f32 = if k < 2 { -0.6 } else { 0.6 }
+            m.aabb(v3(x - 0.05, 0.0, z - 0.05), v3(x + 0.05, 2.5, z + 0.05), NO_BASE)
+        }
+        m.aabb(v3(-2.1, 2.5, -0.85), v3(2.1, 2.62, 0.95), ALL)
+        m.set(mat4b(M_AD, 77, 0, 0), 0xffffffff)
+        m.quad_uv(v3(1.96, 0.5, 0.6), v3(1.96, 0.5, -0.6), v3(1.96, 2.3, -0.6), v3(1.96, 2.3, 0.6), 0.0, 0.0, 1.0, 1.0)
+        m.quad_uv(v3(1.86, 0.5, -0.6), v3(1.86, 0.5, 0.6), v3(1.86, 2.3, 0.6), v3(1.86, 2.3, -0.6), 0.0, 0.0, 1.0, 1.0)
+        m.tex(L_BARK, 24, 0xffa0b4d0)
+        m.aabb(v3(-1.5, 0.44, -0.45), v3(1.3, 0.5, -0.1), ALL)
+        return
+    }
+    m.tex(L_METAL, 14, 0xff383838)
+    m.tube(v3(0.0, 0.0, 0.0), v3(0.0, 0.9, 0.0), 0.08, 0.08, 12, true)
+}
