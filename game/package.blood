@@ -1,5 +1,0 @@
-Package {
-    name: "vermilion"
-    src: "src"
-    ffi: Ffi { symbols: ["vm_*"] }
-}
