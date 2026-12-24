@@ -47,3 +47,7 @@ Needs Blood 0.0.19 and LLVM 19 or newer.
 Vercel runs `gather.sh` on each push, using the compiled `release/formula.wasm` in the repository.
 
 Voices, effects and music were recorded with ElevenLabs and live in `audio/out/`.
+
+## License
+
+[MIT](LICENSE)
